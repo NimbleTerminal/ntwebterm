@@ -102,7 +102,7 @@ jobs:
           fi
           # No token is configured, so npm authenticates with the workflow's
           # OIDC identity. --ignore-scripts: the tarball is already built.
-          npm publish "release/ntwebterm-${VERSION}.tgz" \
+          npm publish "./release/ntwebterm-${VERSION}.tgz" \
             --registry https://registry.npmjs.org \
             --access public --tag "$DIST_TAG" --ignore-scripts
 
