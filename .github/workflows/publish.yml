@@ -1,9 +1,9 @@
 name: publish
 
-# Publishes a released version to npmjs.com (as `ntwebterm`) and to GitHub
-# Packages (as `@nimbleterminal/ntwebterm`).
+# Stages `ntwebterm` on npmjs.com for maintainer approval and publishes
+# `@nimbleterminal/ntwebterm` to GitHub Packages.
 #
-# It publishes the exact npm tarball attached to the tag's GitHub Release by
+# It stages the exact npm tarball attached to the tag's GitHub Release by
 # the build-artifacts workflow, after checking it against the release's
 # SHA256SUMS, so nothing is rebuilt here. Run it from the Actions tab once
 # that release exists. (A release created with GITHUB_TOKEN cannot start
@@ -11,8 +11,7 @@ name: publish
 #
 # Authentication needs no stored secret:
 # - npmjs.com uses trusted publishing (OIDC). The package's trusted publisher
-#   must name NimbleTerminal/ntwebterm and this file, publish.yml. npm attaches
-#   a provenance attestation automatically.
+#   must name NimbleTerminal/ntwebterm and this file, publish.yml.
 # - GitHub Packages uses this workflow's GITHUB_TOKEN.
 #
 # A version already present on a registry is skipped, so a run can be repeated
@@ -86,11 +85,11 @@ jobs:
         with:
           node-version: '24'
 
-      # Trusted publishing needs npm 11.5.1 or later.
+      # Staged publishing needs npm 11.15.0 or later.
       - name: Update npm
-        run: npm install --global npm@^11.5.1
+        run: npm install --global npm@^11.15.0
 
-      - name: Publish to npmjs.com
+      - name: Stage on npmjs.com for approval
         id: npmjs
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -103,7 +102,7 @@ jobs:
           fi
           # No token is configured, so npm authenticates with the workflow's
           # OIDC identity. --ignore-scripts: the tarball is already built.
-          npm publish "./release/ntwebterm-${VERSION}.tgz" \
+          npm stage publish "./release/ntwebterm-${VERSION}.tgz" \
             --registry https://registry.npmjs.org \
             --access public --tag "$DIST_TAG" --ignore-scripts
 
