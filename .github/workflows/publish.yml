@@ -91,6 +91,7 @@ jobs:
         run: npm install --global npm@^11.5.1
 
       - name: Publish to npmjs.com
+        id: npmjs
         env:
           VERSION: ${{ steps.tag.outputs.version }}
           DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
@@ -107,6 +108,7 @@ jobs:
             --access public --tag "$DIST_TAG" --ignore-scripts
 
       - name: Publish to GitHub Packages
+        if: ${{ !cancelled() && (success() || steps.npmjs.outcome == 'failure') }}
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tag.outputs.version }}
