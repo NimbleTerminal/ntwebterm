@@ -1,6 +1,6 @@
 {
   "name": "@nimbleterminal/ntwebterm",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Web-based terminal emulator using Ghostty's VT100 parser via WebAssembly",
   "type": "module",
   "main": "./dist/ntwebterm.umd.cjs",
