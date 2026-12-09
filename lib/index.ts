@@ -18,7 +18,7 @@ let ghosttyInstance: Ghostty | null = null;
  *
  * @example
  * ```typescript
- * import { init, Terminal } from 'ntwebterm';
+ * import { init, Terminal } from '@nimbleterminal/ntwebterm';
  *
  * await init();
  * const term = new Terminal();
@@ -42,11 +42,11 @@ export function getGhostty(): Ghostty {
     throw new Error(
       'ntwebterm not initialized. Call init() before creating Terminal instances.\n' +
         'Example:\n' +
-        '  import { init, Terminal } from "ntwebterm";\n' +
+        '  import { init, Terminal } from "@nimbleterminal/ntwebterm";\n' +
         '  await init();\n' +
         '  const term = new Terminal();\n\n' +
         'For tests, pass a Ghostty instance directly:\n' +
-        '  import { Ghostty, Terminal } from "ntwebterm";\n' +
+        '  import { Ghostty, Terminal } from "@nimbleterminal/ntwebterm";\n' +
         '  const ghostty = await Ghostty.load();\n' +
         '  const term = new Terminal({ ghostty });'
     );

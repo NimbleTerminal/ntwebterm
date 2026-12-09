@@ -37,12 +37,14 @@ xterm.js reimplements terminal emulation in JavaScript. Every escape sequence, e
 ## Installation
 
 ```bash
-npm install ntwebterm
+npm install @nimbleterminal/ntwebterm
 ```
 
-The same package is mirrored on GitHub Packages as `@nimbleterminal/ntwebterm`.
-GitHub's npm registry needs a token with `read:packages` even for public
-packages:
+Releases before 0.6.2 were published as the unscoped `ntwebterm` package, which
+is deprecated in favor of this name.
+
+The same package is mirrored on GitHub Packages. GitHub's npm registry needs a
+token with `read:packages` even for public packages:
 
 ```ini
 # .npmrc
@@ -63,7 +65,7 @@ git clone --branch built https://github.com/NimbleTerminal/ntwebterm.git
 ntwebterm aims to be API-compatible with the xterm.js API.
 
 ```javascript
-import { init, Terminal } from 'ntwebterm';
+import { init, Terminal } from '@nimbleterminal/ntwebterm';
 
 await init();
 
@@ -196,7 +198,7 @@ carried the sequence returns, so listeners may write or dispose freely.
 | CSI ? 1004 h focus reporting     | CSI I / CSI O sent as the terminal gains or loses focus    | `term.hasFocusEvents()`; encoded by `ghostty_focus_encode()`         |
 
 ```typescript
-import { Terminal, forwardNotificationsToBrowser } from 'ntwebterm';
+import { Terminal, forwardNotificationsToBrowser } from '@nimbleterminal/ntwebterm';
 
 const term = new Terminal({
   clipboardWrite: 'browser',
@@ -293,7 +295,7 @@ up, scrolls the selected match into view and paints highlights on an overlay
 canvas above whichever renderer is active.
 
 ```typescript
-import { SearchAddon } from 'ntwebterm';
+import { SearchAddon } from '@nimbleterminal/ntwebterm';
 
 const search = new SearchAddon();
 term.loadAddon(search);
@@ -434,7 +436,12 @@ with click-to-cycle and `Alt+Shift+R` cycling between renderers. Useful for
 demos and during development; opt-in.
 
 ```javascript
-import { init, Terminal, installRendererHud, parseRendererFromURL } from 'ntwebterm';
+import {
+  init,
+  Terminal,
+  installRendererHud,
+  parseRendererFromURL,
+} from '@nimbleterminal/ntwebterm';
 
 await init();
 const term = new Terminal({ renderer: parseRendererFromURL() });
@@ -565,7 +572,7 @@ Load `AutomationAddon` on an open terminal to inspect and drive it from JavaScri
 The host must connect `term.onData` to its PTY and feed PTY output to `term.write`.
 
 ```typescript
-import { AutomationAddon, Key, KeyAction, Mods } from 'ntwebterm';
+import { AutomationAddon, Key, KeyAction, Mods } from '@nimbleterminal/ntwebterm';
 
 const automation = new AutomationAddon();
 term.loadAddon(automation);

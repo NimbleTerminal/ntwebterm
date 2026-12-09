@@ -1,7 +1,7 @@
 name: publish
 
-# Stages `ntwebterm` on npmjs.com for maintainer approval and publishes
-# `@nimbleterminal/ntwebterm` to GitHub Packages.
+# Stages `@nimbleterminal/ntwebterm` on npmjs.com for maintainer approval and
+# publishes the same tarball to GitHub Packages.
 #
 # It stages the exact npm tarball attached to the tag's GitHub Release by
 # the build-artifacts workflow, after checking it against the release's
@@ -35,8 +35,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NPM_NAME: ntwebterm
-  GITHUB_PACKAGES_NAME: '@nimbleterminal/ntwebterm'
+  PACKAGE: '@nimbleterminal/ntwebterm'
+  # npm drops the '@' and turns the '/' into '-' when it names a scoped tarball.
+  TARBALL_PREFIX: nimbleterminal-ntwebterm
   GITHUB_PACKAGES_REGISTRY: https://npm.pkg.github.com
 
 jobs:
@@ -68,16 +69,17 @@ jobs:
           set -euo pipefail
           mkdir release
           cd release
+          TARBALL="${TARBALL_PREFIX}-${VERSION}.tgz"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern "ntwebterm-${VERSION}.tgz" --pattern SHA256SUMS
+            --pattern "$TARBALL" --pattern SHA256SUMS
           sha256sum --check --ignore-missing --strict SHA256SUMS
-          grep -q "ntwebterm-${VERSION}.tgz" SHA256SUMS
+          grep -q "$TARBALL" SHA256SUMS
           mkdir unpacked
-          tar -xzf "ntwebterm-${VERSION}.tgz" -C unpacked
+          tar -xzf "$TARBALL" -C unpacked
           NAME=$(jq -r .name unpacked/package/package.json)
           PACKED=$(jq -r .version unpacked/package/package.json)
-          if [ "$NAME" != "$NPM_NAME" ] || [ "$PACKED" != "$VERSION" ]; then
-            echo "::error::tarball is $NAME@$PACKED, expected $NPM_NAME@$VERSION"
+          if [ "$NAME" != "$PACKAGE" ] || [ "$PACKED" != "$VERSION" ]; then
+            echo "::error::tarball is $NAME@$PACKED, expected $PACKAGE@$VERSION"
             exit 1
           fi
 
@@ -96,13 +98,13 @@ jobs:
           DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          if npm view "${NPM_NAME}@${VERSION}" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
-            echo "${NPM_NAME}@${VERSION} is already on npmjs.com; skipping."
+          if npm view "${PACKAGE}@${VERSION}" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "${PACKAGE}@${VERSION} is already on npmjs.com; skipping."
             exit 0
           fi
           # No token is configured, so npm authenticates with the workflow's
           # OIDC identity. --ignore-scripts: the tarball is already built.
-          npm stage publish "./release/ntwebterm-${VERSION}.tgz" \
+          npm stage publish "./release/${TARBALL_PREFIX}-${VERSION}.tgz" \
             --registry https://registry.npmjs.org \
             --access public --tag "$DIST_TAG" --ignore-scripts
 
@@ -114,20 +116,16 @@ jobs:
           DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          # GitHub's npm registry only takes names scoped to the repository
-          # owner, so publish the same files under the scoped name.
           NPMRC="$RUNNER_TEMP/github-packages.npmrc"
           # Single quotes on purpose: npm expands ${NODE_AUTH_TOKEN} itself,
           # so the token is never written to disk.
           # shellcheck disable=SC2016
           printf '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n' > "$NPMRC"
-          if npm view "${GITHUB_PACKAGES_NAME}@${VERSION}" version \
+          if npm view "${PACKAGE}@${VERSION}" version \
               --registry "$GITHUB_PACKAGES_REGISTRY" --userconfig "$NPMRC" >/dev/null 2>&1; then
-            echo "${GITHUB_PACKAGES_NAME}@${VERSION} is already on GitHub Packages; skipping."
+            echo "${PACKAGE}@${VERSION} is already on GitHub Packages; skipping."
             exit 0
           fi
-          cd release/unpacked/package
-          npm pkg set name="$GITHUB_PACKAGES_NAME"
-          npm publish \
+          npm publish "./release/${TARBALL_PREFIX}-${VERSION}.tgz" \
             --registry "$GITHUB_PACKAGES_REGISTRY" --userconfig "$NPMRC" \
             --access public --tag "$DIST_TAG" --ignore-scripts

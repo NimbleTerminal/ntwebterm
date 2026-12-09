@@ -6,7 +6,7 @@ import { DEFAULT_FONT_FAMILY, loadFontFaces } from './fonts';
  *
  * Usage:
  * ```typescript
- * import { init, Terminal } from 'ntwebterm';
+ * import { init, Terminal } from '@nimbleterminal/ntwebterm';
  *
  * await init();
  * const term = new Terminal();

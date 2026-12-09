@@ -1,5 +1,5 @@
 {
-  "name": "ntwebterm",
+  "name": "@nimbleterminal/ntwebterm",
   "version": "0.6.1",
   "description": "Web-based terminal emulator using Ghostty's VT100 parser via WebAssembly",
   "type": "module",

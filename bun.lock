@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "ntwebterm",
+      "name": "@nimbleterminal/ntwebterm",
       "dependencies": {
         "bidi-js": "^1.0.3",
         "fast-png": "^7.0.0",

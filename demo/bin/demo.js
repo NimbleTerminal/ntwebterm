@@ -69,7 +69,7 @@ function findGhosttyWeb() {
 
   // Use require.resolve to find the installed ntwebterm package
   try {
-    const ghosttyWebMain = require.resolve('ntwebterm');
+    const ghosttyWebMain = require.resolve('@nimbleterminal/ntwebterm');
     // Strip dist/... from path to get package root (regex already gives us the root)
     const ghosttyWebRoot = ghosttyWebMain.replace(/[/\\]dist[/\\].*$/, '');
     const distPath = path.join(ghosttyWebRoot, 'dist');
