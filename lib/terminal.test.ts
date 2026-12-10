@@ -3602,6 +3602,26 @@ describe('Write PTY response routing', () => {
     t.free();
   });
 
+  // Bubble Tea 2.3 probes for image support with one burst: a Kitty graphics
+  // query, XTVERSION, the cell and text area sizes, then DA1. It waits for the
+  // DA1 reply to end the probe, and accepts Kitty graphics only from a terminal
+  // whose name contains "kitty" or "ghostty".
+  test('image support probe (Kitty query, XTVERSION, CSI 16/14 t, DA1) is answered in order', async () => {
+    const { Ghostty } = await import('./ghostty');
+    const g = await Ghostty.load();
+    const t = g.createTerminal(80, 24);
+    t.setCellPixelSize(8, 16);
+
+    t.write('\x1b_Gi=7577,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[>q\x1b[16t\x1b[14t\x1b[c');
+    let replies = '';
+    for (let r = t.readResponse(); r !== null; r = t.readResponse()) replies += r;
+    expect(replies).toMatch(
+      /^\x1b_Gi=7577;OK\x1b\\\x1bP>\|[^\x1b]*ghostty[^\x1b]*\x1b\\\x1b\[6;16;8t\x1b\[4;384;640t\x1b\[\?[\d;]+c$/
+    );
+
+    t.free();
+  });
+
   test('two parallel Ghostty.load() instances each route to themselves', async () => {
     const { Ghostty } = await import('./ghostty');
     // Each load() owns its own __indirect_function_table; the registry

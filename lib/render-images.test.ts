@@ -45,6 +45,30 @@ test('placeholder runs are resolved upstream, including omitted inherited diacri
   });
 });
 
+// Bubble Tea's tea.Image names the image by a 256-color palette index, and
+// puts the image ID's high byte in a third diacritic; other programs use a
+// 24-bit color. All three forms must resolve to the same kind of placement.
+test.each([
+  ['a 256-color palette index', 7, '\x1b[38;5;7m\u{10EEEE}\u0305\u0305\u{10EEEE}'],
+  [
+    'a palette index plus a high-byte diacritic',
+    (1 << 24) | 7,
+    '\x1b[38;5;7m\u{10EEEE}\u0305\u0305\u030d\u{10EEEE}',
+  ],
+  [
+    'a 24-bit color plus a high-byte diacritic',
+    (1 << 24) | 7,
+    '\x1b[38;2;0;0;7m\u{10EEEE}\u0305\u0305\u030d\u{10EEEE}',
+  ],
+])('placeholder image ID given as %s resolves upstream', async (_name, id, cells) => {
+  const t = await terminal();
+  t.write(red(id, ',U=1'));
+  t.write(`${cells}\x1b[0m`);
+  const frame = t.getImageFrame();
+  expect(frame.placements).toHaveLength(1);
+  expect(frame.placements[0]).toMatchObject({ imageId: id, pixelWidth: 16, pixelHeight: 8 });
+});
+
 test('scrollback images use the displayed viewport without moving active text/cursor', async () => {
   const t = await terminal(12, 3);
   t.write(red(1));
