@@ -6,6 +6,10 @@
 
 - The npm package is now `@nimbleterminal/ntwebterm`, in the NimbleTerminal organization on npmjs.com. Install it with `npm install @nimbleterminal/ntwebterm` and import from `'@nimbleterminal/ntwebterm'`; the API is unchanged. The unscoped `ntwebterm` package stops at 0.6.1 and is deprecated. The release tarball attached to each GitHub Release is now named `nimbleterminal-ntwebterm-<version>.tgz`, and the `publish` workflow sends that one tarball to both npmjs.com and GitHub Packages instead of renaming it for the latter.
 
+### Security
+
+- Demo server: update `ws` to 8.23.2, which fixes a memory exhaustion denial of service through unbounded automatic pong responses (affects `ws` 8.0.0 to 8.22.2).
+
 ## 0.6.1 (2026-11-28)
 
 ### Changed
