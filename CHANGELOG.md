@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- The `build-artifacts` workflow signs a build provenance attestation for the files it publishes: `dist/*` and `ghostty-vt.wasm` on the `built` branch, and every file of a GitHub Release, `SHA256SUMS` included. It now builds only `main` or a `v*` tag: the `release_tag` dispatch input is gone (dispatch with the tag as the ref instead), a dispatch from another branch is refused instead of overwriting `built`, and an existing release's files are never replaced, so a rebuild must reproduce them exactly. `gh attestation verify` proves a file was built by this repository's CI and from which commit; the README's installation section has the command.
+
+### Fixed
+
+- GitHub Release files: include the `__vite-browser-external-*.js` chunk that `ntwebterm.js` imports. It was missing from the release's loose runtime files, so loading the WASM from a file path outside a browser failed for hosts serving those files. The npm tarball was not affected.
+- A tag's release build can no longer be dropped from the queue by a later `main` push or the daily build.
+
 ### Changed
 
 - The npm package is now `@nimbleterminal/ntwebterm`, in the NimbleTerminal organization on npmjs.com. Install it with `npm install @nimbleterminal/ntwebterm` and import from `'@nimbleterminal/ntwebterm'`; the API is unchanged. The unscoped `ntwebterm` package stops at 0.6.1 and is deprecated. The release tarball attached to each GitHub Release is now named `nimbleterminal-ntwebterm-<version>.tgz`, and the `publish` workflow sends that one tarball to both npmjs.com and GitHub Packages instead of renaming it for the latter.

@@ -2,26 +2,27 @@ name: build-artifacts
 
 # Rebuilds the `built` branch from main (on push, daily, or on demand) and,
 # for a `v*` tag, attaches the same artifacts to a GitHub Release so each
-# version has an immutable download. Dispatch with `release_tag` to (re)create
-# the Release for a tag that already exists.
+# version has an immutable download. To build a tag again, re-run its run or
+# dispatch this workflow with the tag selected as the ref ("Use workflow
+# from"), so the attestation names the tag. Any other ref is refused.
 on:
   push:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Existing v* tag to build and publish as a GitHub Release (leave empty to refresh the built branch)'
-        required: false
-        type: string
   schedule:
     - cron: '0 7 * * *'
 
 permissions:
-  contents: write
+  contents: write # push the built branch, create the release
+  id-token: write # sign build provenance attestations
+  attestations: write # store them
 
+# Runs that update `built` share one group. A tag gets its own: a group keeps
+# only one pending run, so a queued release build sharing `built` could be
+# replaced by a later main push or the daily run, and no release would appear.
 concurrency:
-  group: built
+  group: ${{ startsWith(github.ref, 'refs/tags/') && github.ref || 'built' }}
   cancel-in-progress: false
 
 jobs:
@@ -30,22 +31,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # A tag push or a `release_tag` dispatch builds that tag; everything
-          # else (main push, schedule, plain dispatch) builds main.
-          ref: ${{ inputs.release_tag || github.ref }}
+          # Builds the ref the run was started for, which is also the ref
+          # the attestations name: main, or a v* tag.
           submodules: recursive
           fetch-depth: 0
       - name: Resolve release tag
         id: release
-        env:
-          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-          else
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
             TAG=""
+          else
+            # A dispatch from another branch would overwrite `built` with,
+            # and attest, files that are not main's.
+            echo "::error::build-artifacts runs for main or a v* tag, not $GITHUB_REF"
+            exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ -n "$TAG" ]; then
@@ -63,6 +64,29 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun run fmt && bun run lint && bun run typecheck && bun test
+      # Provenance for the files the built branch carries: a signed statement
+      # that this workflow built these exact bytes from this commit. Consumers
+      # check a file with
+      #   gh attestation verify <file> --repo NimbleTerminal/ntwebterm \
+      #     --signer-workflow NimbleTerminal/ntwebterm/.github/workflows/build.yml \
+      #     --source-ref refs/heads/main
+      # Attest before pushing so the branch never carries unattested files.
+      # The attestation below names dist/* only, while the push takes the
+      # whole directory, so a nested file would go out unattested.
+      - name: Require a flat dist
+        if: steps.release.outputs.tag == ''
+        run: |
+          if [ -n "$(find dist -mindepth 1 -type d -print -quit)" ]; then
+            echo "::error::dist has subdirectories; extend the attestation subjects before publishing them"
+            exit 1
+          fi
+      - name: Attest built artifacts
+        if: steps.release.outputs.tag == ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*
+            ghostty-vt.wasm
       - name: Publish built branch
         if: steps.release.outputs.tag == ''
         env:
@@ -77,30 +101,70 @@ jobs:
           git add -f dist ghostty-vt.wasm
           git commit -m "build: artifacts from ${SOURCE_SHA}" -m "CI: ${RUN_URL}"
           git push --force-with-lease="refs/heads/built:${EXPECTED}" origin HEAD:built
-      - name: Publish GitHub Release
+      - name: Stage release files
         if: steps.release.outputs.tag != ''
+        run: |
+          mkdir -p release
+          # The npm tarball (dist, ghostty-vt.wasm, README) plus the runtime
+          # files on their own for hosts that serve them directly. JavaScript
+          # and WASM must come from the same build.
+          bun pm pack --destination release
+          # dist/*.js takes the entry and every chunk it imports.
+          cp dist/*.js dist/ntwebterm.umd.cjs dist/ntwebterm.d.ts ghostty-vt.wasm release/
+          (cd release && sha256sum ./* > SHA256SUMS)
+      # A release's files are never replaced: the publish workflow and npm
+      # pin the tarball's bytes, and a rebuild may not reproduce them. If the
+      # release exists, this build must match it or the run stops.
+      - name: Compare with an existing release
+        id: existing
+        if: steps.release.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Only a 404 means there is no release. A rate limit or server
+          # error must not be read as that, or this run would attest a
+          # rebuild of a release that already exists.
+          if ! body=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null); then
+            if [ "$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)" = "404" ]; then
+              echo "found=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::could not ask GitHub whether release $TAG exists"
+            exit 1
+          fi
+          if ! jq -e '[.assets[].name] | index("SHA256SUMS")' <<<"$body" >/dev/null; then
+            echo "::error::Release $TAG exists but has no SHA256SUMS, so it was not made by this workflow. Delete the release (not the tag) and run again."
+            exit 1
+          fi
+          mkdir existing
+          gh release download "$TAG" --pattern SHA256SUMS --dir existing
+          if ! diff -u existing/SHA256SUMS release/SHA256SUMS; then
+            echo "::error::Release $TAG exists and this build's files differ from it. Release files are not replaced. If $TAG was never published to npm, delete the release and run again; otherwise release a new version."
+            exit 1
+          fi
+          echo "Release $TAG already has these exact files; nothing to do."
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      # Same provenance statement for every release file, the tarball and
+      # SHA256SUMS included. The source ref it records is refs/tags/<tag>.
+      - name: Attest release files
+        if: steps.release.outputs.tag != '' && steps.existing.outputs.found == 'false'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/*
+      - name: Publish GitHub Release
+        if: steps.release.outputs.tag != '' && steps.existing.outputs.found == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           VERSION="${TAG#v}"
-          mkdir -p release
-          # The npm tarball (dist, ghostty-vt.wasm, README) plus the runtime
-          # files on their own for hosts that serve them directly. JavaScript
-          # and WASM must come from the same build.
-          bun pm pack --destination release
-          cp dist/ntwebterm.js dist/ntwebterm.umd.cjs dist/ntwebterm.d.ts ghostty-vt.wasm release/
-          (cd release && sha256sum ./* > SHA256SUMS)
           # Release notes: this version's CHANGELOG section, if there is one.
           awk -v v="$VERSION" '$0 ~ "^## "v"( |$)"{p=1; next} /^## /{if(p) exit} p' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then
             echo "Release $TAG. See CHANGELOG.md." > notes.md
           fi
           printf '\n---\nBuilt from %s by %s\n' "$(git rev-parse HEAD)" "$RUN_URL" >> notes.md
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber
-            gh release edit "$TAG" --notes-file notes.md
-          else
-            gh release create "$TAG" release/* --title "$TAG" --notes-file notes.md --verify-tag
-          fi
+          gh release create "$TAG" release/* --title "$TAG" --notes-file notes.md --verify-tag

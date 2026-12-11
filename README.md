@@ -53,12 +53,28 @@ token with `read:packages` even for public packages:
 ```
 
 Each GitHub Release also carries the npm tarball and the runtime files
-(`ntwebterm.js`, `ntwebterm.umd.cjs`, `ntwebterm.d.ts`, `ghostty-vt.wasm`) with
+(`ntwebterm.js` and the chunk it imports, `ntwebterm.umd.cjs`, `ntwebterm.d.ts`, `ghostty-vt.wasm`) with
 `SHA256SUMS`. The `built` branch tracks `main` with the same files prebuilt:
 
 ```bash
 git clone --branch built https://github.com/NimbleTerminal/ntwebterm.git
 ```
+
+The files on `built` and in each Release carry a
+[build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
+signed by the `build-artifacts` workflow. To check that a file was built by
+this repository's CI from `main`:
+
+```bash
+gh attestation verify ghostty-vt.wasm --repo NimbleTerminal/ntwebterm \
+  --signer-workflow NimbleTerminal/ntwebterm/.github/workflows/build.yml \
+  --source-ref refs/heads/main
+```
+
+For a file downloaded from a Release, pass `--source-ref refs/tags/v<version>`.
+The workflow only builds `main` or a `v*` tag, so those are the only source
+refs an attestation can name.
+Builds before attestation was added (0.6.1 and earlier) have none.
 
 ## Usage
 
