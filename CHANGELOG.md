@@ -14,6 +14,7 @@
 ### Changed
 
 - The npm package is now `@nimbleterminal/ntwebterm`, in the NimbleTerminal organization on npmjs.com. Install it with `npm install @nimbleterminal/ntwebterm` and import from `'@nimbleterminal/ntwebterm'`; the API is unchanged. The unscoped `ntwebterm` package stops at 0.6.1 and is deprecated. The release tarball attached to each GitHub Release is now named `nimbleterminal-ntwebterm-<version>.tgz`, and the `publish` workflow sends that one tarball to both npmjs.com and GitHub Packages instead of renaming it for the latter.
+- The `publish` workflow stages each release on npmjs.com instead of publishing it directly: the release is installable only after a maintainer approves it with 2FA (`npm stage approve`, or the Staged Packages tab). It requests provenance explicitly, skips a version that is already staged, stops on a registry error instead of treating it as "not published", and checks the tarball against its own `SHA256SUMS` line by exact file name. It also refuses a tarball that lacks the `build-artifacts` workflow's build provenance attestation for the tag. The GitHub Packages mirror is published by a second run of the workflow, once the version is live on npmjs.com and matches the release tarball, so the mirror never carries a version that npmjs.com does not.
 
 ### Security
 

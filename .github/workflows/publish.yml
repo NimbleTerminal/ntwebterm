@@ -1,32 +1,53 @@
 name: publish
 
-# Stages `@nimbleterminal/ntwebterm` on npmjs.com for maintainer approval and
-# publishes the same tarball to GitHub Packages.
+# Stages `@nimbleterminal/ntwebterm` on npmjs.com for maintainer approval and,
+# once that version is live there, publishes the same tarball to GitHub
+# Packages.
 #
 # It stages the exact npm tarball attached to the tag's GitHub Release by
 # the build-artifacts workflow, after checking it against the release's
-# SHA256SUMS, so nothing is rebuilt here. Run it from the Actions tab once
-# that release exists. (A release created with GITHUB_TOKEN cannot start
-# another workflow, so this does not run on its own.)
+# SHA256SUMS and against that workflow's build provenance attestation, so
+# nothing is rebuilt here. Run it from the Actions tab once that release
+# exists. (A release created with GITHUB_TOKEN cannot start another workflow,
+# so this does not run on its own.)
+#
+# Covers 0.6.2 and later: older releases carry the unscoped `ntwebterm`
+# tarball and no build attestation, and are refused.
+#
+# The very first version of the package cannot come from here: npm attaches a
+# trusted publisher only to a package that already exists. Bootstrap by
+# publishing a prerelease by hand, using the tarball downloaded from its
+# GitHub Release, not a local pack: a later run compares npm's copy with it.
+#
+# A release takes two runs:
+# 1. The first run stages the version on npmjs.com and stops. A maintainer
+#    approves it there with 2FA.
+# 2. The second run, for the same tag, finds the version live on npmjs.com,
+#    checks that it is the release tarball, and publishes the mirror.
+# The mirror therefore never carries a version that npmjs.com does not.
 #
 # Authentication needs no stored secret:
 # - npmjs.com uses trusted publishing (OIDC). The package's trusted publisher
-#   must name NimbleTerminal/ntwebterm and this file, publish.yml.
+#   must name NimbleTerminal/ntwebterm and this file, publish.yml, and must
+#   allow staging: `npm trust github ... --allow-stage-publish`. One that
+#   only allows `npm publish` is refused here with an authorization error.
 # - GitHub Packages uses this workflow's GITHUB_TOKEN.
 #
-# A version already present on a registry is skipped, so a run can be repeated
-# after a partial failure.
+# A version already present on a registry is skipped, and a version already
+# staged is recognised by npm's refusal to stage it twice, so a run can be
+# repeated at any point.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish, e.g. v0.6.0'
+        description: 'Release tag to stage on npmjs.com and publish to GitHub Packages, e.g. v0.6.2'
         required: true
         type: string
 
 permissions:
   contents: read # download the release assets
+  attestations: read # verify the release tarball's build provenance
   id-token: write # npm trusted publishing
   packages: write # GitHub Packages
 
@@ -72,8 +93,23 @@ jobs:
           TARBALL="${TARBALL_PREFIX}-${VERSION}.tgz"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "$TARBALL" --pattern SHA256SUMS
-          sha256sum --check --ignore-missing --strict SHA256SUMS
-          grep -q "$TARBALL" SHA256SUMS
+          # Check the tarball against its own SHA256SUMS line, matched by exact
+          # file name: exactly one line must name it, and its hash must match.
+          awk -v f="$TARBALL" '$2 == f || $2 == "./" f || $2 == "*" f' SHA256SUMS > tarball.sha256
+          if [ "$(wc -l < tarball.sha256)" -ne 1 ]; then
+            echo "::error::SHA256SUMS must list $TARBALL exactly once"
+            exit 1
+          fi
+          sha256sum --check --strict tarball.sha256
+          # SHA256SUMS sits next to the tarball, so it only guards against a
+          # damaged download. The attestation is what ties these bytes to
+          # the build-artifacts workflow run for this tag.
+          if ! gh attestation verify "$TARBALL" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/build.yml" \
+            --source-ref "refs/tags/${TAG}"; then
+            echo "::error::could not verify build provenance of $TARBALL from build.yml for refs/tags/${TAG}; see gh's message above. If the attestation service was unreachable, run this again. If there is no matching attestation, the release was not built by build-artifacts running for the tag itself."
+            exit 1
+          fi
           mkdir unpacked
           tar -xzf "$TARBALL" -C unpacked
           NAME=$(jq -r .name unpacked/package/package.json)
@@ -94,22 +130,93 @@ jobs:
       - name: Stage on npmjs.com for approval
         id: npmjs
         env:
+          TAG: ${{ inputs.tag }}
           VERSION: ${{ steps.tag.outputs.version }}
           DIST_TAG: ${{ steps.tag.outputs.dist_tag }}
         run: |
           set -euo pipefail
-          if npm view "${PACKAGE}@${VERSION}" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
-            echo "${PACKAGE}@${VERSION} is already on npmjs.com; skipping."
+          TARBALL="./release/${TARBALL_PREFIX}-${VERSION}.tgz"
+          # 0: the version is on the registry. 1: the registry says it is not
+          # there (E404). Anything else, such as a 503 or a network failure,
+          # stops the step instead of being read as "not there".
+          on_registry() {
+            local out code
+            if out=$(npm view "${PACKAGE}@${VERSION}" version --json "$@" 2>/dev/null); then
+              return 0
+            fi
+            code=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null || true)
+            if [ "$code" = "E404" ]; then
+              return 1
+            fi
+            echo "::error::could not ask the registry about ${PACKAGE}@${VERSION} (${code:-no answer})"
+            exit 1
+          }
+          # Live on npmjs.com: make sure it is this release tarball and
+          # nothing else, then let the mirror follow.
+          confirm_live() {
+            local live ours
+            live=$(npm view "${PACKAGE}@${VERSION}" dist.integrity --registry https://registry.npmjs.org)
+            ours="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 -w0)"
+            if [ "$live" != "$ours" ]; then
+              echo "::error::${PACKAGE}@${VERSION} on npmjs.com (${live}) is not the release tarball (${ours})"
+              exit 1
+            fi
+            echo "${PACKAGE}@${VERSION} is live on npmjs.com and matches the release tarball."
+            echo "live=true" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          if on_registry --registry https://registry.npmjs.org; then
+            confirm_live
           fi
+          PENDING=" GitHub Packages is not published yet. After approving the release on npmjs.com, run this workflow again for ${TAG} to publish it there."
           # No token is configured, so npm authenticates with the workflow's
-          # OIDC identity. --ignore-scripts: the tarball is already built.
-          npm stage publish "./release/${TARBALL_PREFIX}-${VERSION}.tgz" \
+          # OIDC identity. --provenance is explicit so the staged release
+          # carries a signed attestation naming this workflow.
+          # --ignore-scripts: the tarball is already built.
+          # --json so that a refusal comes back as a machine-readable error.
+          if ! out=$(npm stage publish "$TARBALL" \
             --registry https://registry.npmjs.org \
-            --access public --tag "$DIST_TAG" --ignore-scripts
+            --access public --tag "$DIST_TAG" --provenance --ignore-scripts --json); then
+            echo "$out"
+            code=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null || true)
+            # Staged and published versions share one version index, so an
+            # earlier run's stage makes this one a conflict.
+            # npm does not document the code for it; these are the conflict
+            # codes and wordings npm uses for a version that already exists.
+            text=$(jq -r '.error | [.summary, .detail] | join(" ")' <<<"$out" 2>/dev/null || true)
+            if [ "$code" = "E409" ] || [ "$code" = "EPUBLISHCONFLICT" ] ||
+              grep -qiE 'already (been )?staged|already exists|previously published|cannot publish over' <<<"$text"; then
+              # It may have been approved between the check above and now.
+              if on_registry --registry https://registry.npmjs.org; then
+                confirm_live
+              fi
+              # Not live, and npm says the version was published before:
+              # it was unpublished, and the number cannot be used again.
+              # A pending stage is never worded this way, so this is a
+              # failure, not something to approve.
+              if grep -qiE 'previously published|cannot publish over' <<<"$text"; then
+                echo "::error::npm will not stage ${PACKAGE}@${VERSION}: this version was published before and is no longer live, so the number cannot be reused. Release a new version."
+                exit 1
+              fi
+              # Otherwise the version number is taken but not installable.
+              # That is most likely a pending stage, but this identity
+              # cannot list stages to confirm it, so do not claim one.
+              # Nothing is published on this path.
+              echo "::warning::npm will not stage ${PACKAGE}@${VERSION}: the version number is already taken, but it is not live. If it is in the Staged Packages tab, approve it.${PENDING} If it is not there, the number was used before and a new version is needed."
+              exit 0
+            fi
+            echo "::error::npm refused to stage ${PACKAGE}@${VERSION} (${code:-no error code}). If an earlier run already staged this version, approve or reject that stage; if this is an authorization error, the trusted publisher may lack --allow-stage-publish."
+            exit 1
+          fi
+          echo "$out"
+          MESSAGE="${PACKAGE}@${VERSION} is staged on npmjs.com, not published. A maintainer must approve it: npm stage list ${PACKAGE}, then npm stage approve <stage-id>, or use the Staged Packages tab.${PENDING}"
+          echo "::notice::${MESSAGE}"
+          echo "${MESSAGE}" >> "$GITHUB_STEP_SUMMARY"
 
+      # Only once the version is live on npmjs.com, so a staged release that
+      # is rejected or never approved leaves nothing behind on the mirror.
       - name: Publish to GitHub Packages
-        if: ${{ !cancelled() && (success() || steps.npmjs.outcome == 'failure') }}
+        if: steps.npmjs.outputs.live == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tag.outputs.version }}
@@ -121,8 +228,22 @@ jobs:
           # so the token is never written to disk.
           # shellcheck disable=SC2016
           printf '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n' > "$NPMRC"
-          if npm view "${PACKAGE}@${VERSION}" version \
-              --registry "$GITHUB_PACKAGES_REGISTRY" --userconfig "$NPMRC" >/dev/null 2>&1; then
+          # 0: the version is on the registry. 1: the registry says it is not
+          # there (E404). Anything else, such as a 503 or a network failure,
+          # stops the step instead of being read as "not there".
+          on_registry() {
+            local out code
+            if out=$(npm view "${PACKAGE}@${VERSION}" version --json "$@" 2>/dev/null); then
+              return 0
+            fi
+            code=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null || true)
+            if [ "$code" = "E404" ]; then
+              return 1
+            fi
+            echo "::error::could not ask the registry about ${PACKAGE}@${VERSION} (${code:-no answer})"
+            exit 1
+          }
+          if on_registry --registry "$GITHUB_PACKAGES_REGISTRY" --userconfig "$NPMRC"; then
             echo "${PACKAGE}@${VERSION} is already on GitHub Packages; skipping."
             exit 0
           fi

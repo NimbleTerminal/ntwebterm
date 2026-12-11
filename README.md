@@ -543,8 +543,17 @@ preserved as `archive/*` tags; `built` is the only artifact branch. The
 `build-artifacts` workflow rebuilds it on main pushes, daily, or on demand.
 Consumers pin its commit, and must ship JavaScript and WASM from the same build.
 Coder’s existing `v0.4.0` tag is preserved as `archive/coder-v0.4.0`; ntwebterm’s
-`v0.4.0` identifies this rename. The `publish` workflow stages the release tarball
-on npm. A maintainer approves it with 2FA in npm’s **Staged Packages** tab.
+`v0.4.0` identifies this rename. The `publish` workflow takes the release tarball,
+checks its build provenance attestation, and stages it on npm with signed
+provenance. The npm release is not installable until a maintainer approves it
+with 2FA in npm’s **Staged Packages** tab. A second run of the workflow for the
+same tag then publishes the same tarball to the GitHub Packages mirror, which
+only ever carries versions that are live on npm. A release’s files are never
+replaced: building a tag again must reproduce them exactly or the run stops.
+The `publish` workflow covers 0.6.2 and later. The first version of a new
+package name has to be published by hand, because npm attaches a trusted
+publisher only to an existing package; use the tarball from the GitHub Release
+of a prerelease tag, not a local pack.
 
 Booba’s next minor release serves `static/ntwebterm/ntwebterm.js` and keeps
 `static/ghostty-web/ghostty-web.js` as a re-export for that minor release.
