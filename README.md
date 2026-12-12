@@ -550,10 +550,12 @@ with 2FA in npm’s **Staged Packages** tab. A second run of the workflow for th
 same tag then publishes the same tarball to the GitHub Packages mirror, which
 only ever carries versions that are live on npm. A release’s files are never
 replaced: building a tag again must reproduce them exactly or the run stops.
-The `publish` workflow covers 0.6.2 and later. The first version of a new
-package name has to be published by hand, because npm attaches a trusted
-publisher only to an existing package; use the tarball from the GitHub Release
-of a prerelease tag, not a local pack.
+The `publish` workflow covers 0.6.2 and later. A new package name needs a
+one-time bootstrap first, because npm attaches a trusted publisher only to a
+package that already has a version: publish a placeholder by hand, attach the
+trusted publisher with `npm trust github … --allow-stage-publish`, and
+deprecate the placeholder. `@nimbleterminal/ntwebterm@0.0.0` is that
+placeholder. The header of `.github/workflows/publish.yml` has the commands.
 
 Booba’s next minor release serves `static/ntwebterm/ntwebterm.js` and keeps
 `static/ghostty-web/ghostty-web.js` as a re-export for that minor release.

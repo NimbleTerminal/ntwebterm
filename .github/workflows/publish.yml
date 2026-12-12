@@ -14,10 +14,18 @@ name: publish
 # Covers 0.6.2 and later: older releases carry the unscoped `ntwebterm`
 # tarball and no build attestation, and are refused.
 #
-# The very first version of the package cannot come from here: npm attaches a
-# trusted publisher only to a package that already exists. Bootstrap by
-# publishing a prerelease by hand, using the tarball downloaded from its
-# GitHub Release, not a local pack: a later run compares npm's copy with it.
+# A new package name needs a one-time bootstrap before its first run: npm
+# attaches a trusted publisher only to a package that already exists, and a
+# package exists only once it has a version. Publish a placeholder by hand
+# and deprecate it (this is what 0.0.0 of this package is):
+#   npm publish --access public --@nimbleterminal:registry=https://registry.npmjs.org/
+#   npm trust github <package> --file publish.yml --repo <owner>/<repo> --allow-stage-publish
+#   npm deprecate <package>@0.0.0 "Placeholder; use <first release> or later."
+# The scope flag matters on a machine whose .npmrc maps the scope to GitHub
+# Packages: for a scoped package it wins over --registry. npm trust needs no
+# such flag: it ignores the scope mapping and talks to the default registry,
+# npmjs.com. Never publish a real release by hand: a later run compares npm's
+# copy with the release tarball.
 #
 # A release takes two runs:
 # 1. The first run stages the version on npmjs.com and stops. A maintainer
