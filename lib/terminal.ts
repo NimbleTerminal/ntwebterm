@@ -18,6 +18,7 @@ import { DEFAULT_FONT_FAMILY, loadFontFaces } from './fonts';
 
 import { RowBidiMapper } from './bidi';
 import { BufferNamespace } from './buffer';
+import { canvasGeometry, canvasPoint } from './canvas-coordinates';
 import { writeTextToClipboard } from './clipboard';
 import { EventEmitter } from './event-emitter';
 import type { Ghostty, GhosttyCell, GhosttyTerminal, GhosttyTerminalConfig } from './ghostty';
@@ -706,8 +707,7 @@ export class Terminal implements ITerminalCore {
         },
         getCanvasOffset: () => {
           if (!this.canvas) return { left: 0, top: 0 };
-          const rect = this.canvas.getBoundingClientRect();
-          return { left: rect.left, top: rect.top };
+          return canvasGeometry(this.canvas);
         },
         visualToLogicalCol: (col: number, row: number) => {
           if (!this.wasmTerm) return col;
@@ -2094,10 +2094,10 @@ export class Terminal implements ITerminalCore {
     if (!this.canvas || !this.renderer || !this.linkDetector || !this.wasmTerm) return;
 
     // Convert mouse coordinates to terminal cell position
-    const rect = this.canvas.getBoundingClientRect();
+    const point = canvasPoint(canvasGeometry(this.canvas), e.clientX, e.clientY);
     const { width: cellW, height: cellH } = this.renderer.getMetrics();
-    const x = Math.floor((e.clientX - rect.left) / cellW);
-    const y = Math.floor((e.clientY - rect.top) / cellH);
+    const x = Math.floor(point.x / cellW);
+    const y = Math.floor(point.y / cellH);
 
     // Get hyperlink_id directly from the cell at this position
     // Must account for viewportY (scrollback position)
@@ -2310,10 +2310,10 @@ export class Terminal implements ITerminalCore {
     if (!this.canvas || !this.renderer || !this.linkDetector || !this.wasmTerm) return;
 
     // Get click position
-    const rect = this.canvas.getBoundingClientRect();
+    const point = canvasPoint(canvasGeometry(this.canvas), e.clientX, e.clientY);
     const { width: cellW, height: cellH } = this.renderer.getMetrics();
-    const x = Math.floor((e.clientX - rect.left) / cellW);
-    const y = Math.floor((e.clientY - rect.top) / cellH);
+    const x = Math.floor(point.x / cellW);
+    const y = Math.floor(point.y / cellH);
 
     // Calculate buffer row (same logic as processMouseMove). Also fetch the
     // same line object so the visual→logical column conversion below maps
@@ -2460,9 +2460,8 @@ export class Terminal implements ITerminalCore {
     const scrollbackLength = this.wasmTerm.getScrollbackLength();
     if (scrollbackLength === 0) return; // No scrollbar if no scrollback
 
-    const rect = this.canvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
+    const rect = canvasGeometry(this.canvas);
+    const { x: mouseX, y: mouseY } = canvasPoint(rect, e.clientX, e.clientY);
 
     // Check if click is in scrollbar area via overlay hit-test
     if (this.scrollbarOverlay?.hitTest(mouseX, mouseY, scrollbackLength) === 'thumb') {
@@ -2534,8 +2533,8 @@ export class Terminal implements ITerminalCore {
     const scrollbackLength = this.wasmTerm.getScrollbackLength();
     if (scrollbackLength === 0) return;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const mouseY = e.clientY - rect.top;
+    const rect = canvasGeometry(this.canvas);
+    const { y: mouseY } = canvasPoint(rect, e.clientX, e.clientY);
 
     // Calculate how much the mouse moved
     const deltaY = mouseY - this.scrollbarDragStart;

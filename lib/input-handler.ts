@@ -13,6 +13,7 @@
  * - Captures all keyboard input (preventDefault on everything)
  */
 
+import { type CanvasOffset, canvasPoint } from './canvas-coordinates';
 import type { Ghostty, GhosttyTerminal, KeyEncoder } from './ghostty';
 import type { IKeyEvent } from './interfaces';
 import { Key, KeyAction, KeyEncoderOption, Mods, MouseAction, MouseButton } from './types';
@@ -226,7 +227,7 @@ export interface MouseTrackingConfig {
   /** Get cell dimensions for pixel to cell conversion */
   getCellDimensions: () => { width: number; height: number };
   /** Get canvas/container offset for accurate position calculation */
-  getCanvasOffset: () => { left: number; top: number };
+  getCanvasOffset: () => CanvasOffset;
   /**
    * Map a visual (screen) column to the logical column on BiDi-reordered
    * rows. Both 0-based. Identity when absent. Mouse reports must carry the
@@ -957,8 +958,7 @@ export class InputHandler {
 
     if (dims.width <= 0 || dims.height <= 0) return null;
 
-    const x = event.clientX - offset.left;
-    const y = event.clientY - offset.top;
+    const { x, y } = canvasPoint(offset, event.clientX, event.clientY);
 
     let col = Math.floor(x / dims.width);
     const row = Math.floor(y / dims.height);

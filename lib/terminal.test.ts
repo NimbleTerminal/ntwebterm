@@ -1702,6 +1702,31 @@ describe('BiDi link hit-testing (visualColToLogical)', () => {
   });
 });
 
+test('CSS zoom preserves mouse reports and selection hit testing', async () => {
+  const term = await createIsolatedTerminal({ cols: 80, rows: 24 });
+  await term.open(document.createElement('div'));
+  try {
+    const canvas = term.renderer!.canvas;
+    const { width, height } = term.renderer!.getMetrics();
+    for (const scale of [0.5, 1, 1.75]) {
+      canvas.getBoundingClientRect = () =>
+        ({ left: 37, top: 21, width: 80 * width * scale, height: 24 * height * scale }) as DOMRect;
+      const clientX = 37 + 52.5 * width * scale;
+      const clientY = 21 + 15.5 * height * scale;
+      const cell = (term as any).inputHandler.pixelToCell({ clientX, clientY });
+      expect(cell).toMatchObject({ col: 53, row: 16 });
+      expect(cell.xInCell).toBeCloseTo(width / 2);
+      expect(cell.yInCell).toBeCloseTo(height / 2);
+      expect((term as any).selectionManager.pointerToCell(clientX, clientY)).toMatchObject({
+        visualCol: 52,
+        row: 15,
+      });
+    }
+  } finally {
+    term.dispose();
+  }
+});
+
 describe('BiDi mouse reporting in scrollback', () => {
   let term: Terminal;
   let container: HTMLElement;
