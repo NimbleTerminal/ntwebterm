@@ -622,7 +622,9 @@ export class Terminal implements ITerminalCore {
       this.textarea.style.left = '0';
       this.textarea.style.top = '0';
       this.textarea.style.width = '1px';
-      this.textarea.style.height = '1px';
+      this.textarea.style.height = '1lh';
+      this.textarea.style.pointerEvents = 'none';
+      this.textarea.style.transform = 'var(--ime-offset)';
       this.textarea.style.padding = '0';
       this.textarea.style.border = 'none';
       this.textarea.style.margin = '0';
@@ -1794,6 +1796,7 @@ export class Terminal implements ITerminalCore {
     const now = performance.now();
     const next = this.wasmTerm.tickImageAnimations(now);
     this.renderer.render(this.wasmTerm, this.viewportY, this);
+    this.syncImePosition();
     this.renderEmitter.fire({ start: 0, end: this.rows - 1 });
     if (next !== null) {
       this.imageAnimationTimer = setTimeout(
@@ -1805,6 +1808,23 @@ export class Terminal implements ITerminalCore {
       );
     }
     return true;
+  }
+
+  // IMEs anchor their candidate window to the native caret, not the canvas.
+  // Use layout pixels so a centered canvas and ancestor zoom apply exactly once.
+  private syncImePosition(): void {
+    if (!this.textarea || !this.canvas || !this.renderer || !this.wasmTerm) return;
+    const cursor = this.wasmTerm.getLogicalCursor();
+    const { width, height } = this.renderer.getMetrics();
+    const col = Math.min(this.cols - 1, cursor.x);
+    const row = Math.min(this.rows - 1, cursor.y + Math.floor(this.viewportY));
+    const x = this.canvas.offsetLeft + col * width;
+    const y = this.canvas.offsetTop + row * height;
+    const style = this.textarea.style;
+    const offset = `translate(${x}px, ${y}px)`;
+    if (style.getPropertyValue('--ime-offset') !== offset)
+      style.setProperty('--ime-offset', offset);
+    if (style.lineHeight !== `${height}px`) style.lineHeight = `${height}px`;
   }
 
   private renderTick = (): void => {
