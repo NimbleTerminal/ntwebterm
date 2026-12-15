@@ -19,11 +19,11 @@ import {
   GlyphAtlasBase,
   KittyAtlasBase,
   KittyTextureCacheBase,
+  backgroundClearColor,
   buildGridUBOBytes,
   buildPaletteUBOBytes,
   encodeCells as coreEncodeCells,
   measureFont as coreMeasureFont,
-  parseHexColor as coreParseHexColor,
   visualCursorX,
 } from './renderer-core';
 import type { GridUBOState } from './renderer-core';
@@ -560,6 +560,7 @@ export class WebGPURenderer implements Renderer {
   private context!: GPUCanvasContext;
   private preferredFormat!: GPUTextureFormat;
   private theme: Required<ITheme> = DEFAULT_THEME;
+  private readonly allowTransparency: boolean;
   private fontSize: number;
   private fontFamily: string;
   private cursorStyle: 'block' | 'underline' | 'bar';
@@ -671,6 +672,7 @@ export class WebGPURenderer implements Renderer {
     this.cursorStyle = opts.cursorStyle ?? 'block';
     this.dpr = opts.devicePixelRatio ?? window.devicePixelRatio ?? 1;
     this.theme = { ...DEFAULT_THEME, ...opts.theme };
+    this.allowTransparency = opts.allowTransparency ?? false;
     this.cursorBlink_.setEnabled(opts.cursorBlink ?? false);
     this.ownsDevice = ownsDevice;
   }
@@ -1233,13 +1235,13 @@ export class WebGPURenderer implements Renderer {
     );
 
     const view = this.context.getCurrentTexture().createView();
-    const [r, g, b] = this.parseHexColor(this.theme.background);
+    const clear = backgroundClearColor(this.theme.background, this.allowTransparency);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
           view,
-          clearValue: { r: r / 255, g: g / 255, b: b / 255, a: 1 },
+          clearValue: clear,
           loadOp: 'clear',
           storeOp: 'store',
         },
@@ -1260,7 +1262,7 @@ export class WebGPURenderer implements Renderer {
         pass.draw(6);
       }
     };
-    if (this.imageFrame) {
+    if (this.imageFrame || clear.a < 1) {
       drawImages(0);
       drawText(this.backgroundPipeline);
       drawImages(1);
@@ -1289,10 +1291,6 @@ export class WebGPURenderer implements Renderer {
 
     buffer.clearDirty();
     this.invalidateNext = false;
-  }
-
-  private parseHexColor(hex: string): [number, number, number] {
-    return coreParseHexColor(hex);
   }
 
   setTheme(theme: ITheme): void {

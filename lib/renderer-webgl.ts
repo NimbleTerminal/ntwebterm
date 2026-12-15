@@ -18,11 +18,11 @@ import {
   GlyphAtlasBase,
   KittyAtlasBase,
   KittyTextureCacheBase,
+  backgroundClearColor,
   buildGridUBOBytes,
   buildPaletteUBOBytes,
   encodeCells as coreEncodeCells,
   measureFont as coreMeasureFont,
-  parseHexColor as coreParseHexColor,
   visualCursorX,
 } from './renderer-core';
 import type { GridUBOState } from './renderer-core';
@@ -479,6 +479,7 @@ export class WebGL2Renderer implements Renderer {
 
   private gl!: WebGL2RenderingContext;
   private theme: Required<ITheme> = DEFAULT_THEME;
+  private readonly allowTransparency: boolean;
   private fontSize: number;
   private fontFamily: string;
   private cursorStyle: 'block' | 'underline' | 'bar';
@@ -545,12 +546,13 @@ export class WebGL2Renderer implements Renderer {
     this.dpr =
       opts.devicePixelRatio ?? (typeof window !== 'undefined' ? window.devicePixelRatio : 1) ?? 1;
     this.theme = { ...DEFAULT_THEME, ...opts.theme };
+    this.allowTransparency = opts.allowTransparency ?? false;
     this.cursorBlink_.setEnabled(opts.cursorBlink ?? false);
   }
 
   private async initialize(): Promise<void> {
     const gl = this.canvas.getContext('webgl2', {
-      alpha: false,
+      alpha: this.allowTransparency,
       antialias: false,
       preserveDrawingBuffer: false,
     }) as WebGL2RenderingContext | null;
@@ -685,10 +687,6 @@ export class WebGL2Renderer implements Renderer {
       gl.bufferData(gl.UNIFORM_BUFFER, 64, gl.DYNAMIC_DRAW); // 16 floats
       this.kittyParamsRing.push(buf);
     }
-  }
-
-  private parseHexColor(hex: string): [number, number, number] {
-    return coreParseHexColor(hex);
   }
 
   // -------- Cell encoding --------
@@ -969,9 +967,9 @@ export class WebGL2Renderer implements Renderer {
     }
 
     // Clear default framebuffer.
-    const [tr, tg, tb] = this.parseHexColor(this.theme.background);
+    const clear = backgroundClearColor(this.theme.background, this.allowTransparency);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(tr / 255, tg / 255, tb / 255, 1);
+    gl.clearColor(clear.r, clear.g, clear.b, clear.a);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const drawText = (textPass: number): void => {
@@ -1024,9 +1022,9 @@ export class WebGL2Renderer implements Renderer {
         gl.disable(gl.BLEND);
       }
     };
-    // Empty image frames are normal for text-only terminals. Keep their text
-    // in one opaque pass; split passes are needed only for image compositing.
-    if (this.imageFrame && directPlacements.length > 0) {
+    // The split pass skips default cell backgrounds and blends glyph coverage
+    // over the clear color. Keep the opaque single-pass fast path otherwise.
+    if (clear.a < 1 || (this.imageFrame && directPlacements.length > 0)) {
       drawImages(0);
       drawText(1);
       drawImages(1);
