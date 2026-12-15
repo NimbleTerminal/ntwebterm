@@ -13,6 +13,7 @@ import {
   type GlyphAtlasBase,
   KittyAtlasBase,
   KittyTextureCacheBase,
+  backgroundClearColor,
   encodeCells,
   isColorGlyph,
   kittyImageToRGBA,
@@ -23,6 +24,20 @@ import {
 import type { IRenderable } from './renderer-types';
 import type { GhosttyCell, KittyPlacementInfo } from './types';
 import { KittyImageFormat } from './types';
+
+describe('GPU background clear color', () => {
+  test('premultiplies the background only when transparency is enabled', () => {
+    expect(backgroundClearColor('#ff000080', true)).toEqual({
+      r: 128 / 255,
+      g: 0,
+      b: 0,
+      a: 128 / 255,
+    });
+    expect(backgroundClearColor('#ffffff00', true)).toEqual({ r: 0, g: 0, b: 0, a: 0 });
+    expect(backgroundClearColor('#ffffff00', false)).toEqual({ r: 1, g: 1, b: 1, a: 1 });
+    expect(backgroundClearColor('#ffffff', true)).toEqual({ r: 1, g: 1, b: 1, a: 1 });
+  });
+});
 
 describe('measureFont: fallback glyph bounds', () => {
   function withMetrics(

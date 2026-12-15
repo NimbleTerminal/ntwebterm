@@ -656,6 +656,7 @@ export class Terminal implements ITerminalCore {
         cursorStyle: this.options.cursorStyle,
         cursorBlink: this.options.cursorBlink,
         theme: this.options.theme,
+        allowTransparency: this.options.allowTransparency,
       });
       if (this.isDisposed) {
         renderer.destroy();
@@ -874,6 +875,7 @@ export class Terminal implements ITerminalCore {
               cursorStyle: this.options.cursorStyle,
               cursorBlink: this.options.cursorBlink,
               theme: this.options.theme,
+              allowTransparency: this.options.allowTransparency,
             });
           } catch (e) {
             // If the requested target also fails, drop straight to Canvas2D.
@@ -884,6 +886,7 @@ export class Terminal implements ITerminalCore {
               cursorStyle: this.options.cursorStyle,
               cursorBlink: this.options.cursorBlink,
               theme: this.options.theme,
+              allowTransparency: this.options.allowTransparency,
             });
           }
           if (this.isDisposed || !this.canvas || !this.textarea || !this.wasmTerm) {

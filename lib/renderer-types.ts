@@ -30,6 +30,7 @@ export interface RendererOptions {
   cursorStyle?: 'block' | 'underline' | 'bar';
   cursorBlink?: boolean;
   theme?: ITheme;
+  allowTransparency?: boolean;
   devicePixelRatio?: number;
 }
 
