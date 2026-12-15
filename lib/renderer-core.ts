@@ -98,7 +98,7 @@ const warnedUnparseableColors = new Set<string>();
  * On unparseable input logs a one-time warning and returns [0, 0, 0].
  */
 export function parseHexColor(hex: string): [number, number, number] {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex.trim());
   if (!m) {
     if (!warnedUnparseableColors.has(hex)) {
       warnedUnparseableColors.add(hex);
@@ -107,6 +107,17 @@ export function parseHexColor(hex: string): [number, number, number] {
     return [0, 0, 0];
   }
   return [Number.parseInt(m[1]!, 16), Number.parseInt(m[2]!, 16), Number.parseInt(m[3]!, 16)];
+}
+
+/** GPU swap chains composite premultiplied colors. Keep palette RGB opaque
+ * for explicit backgrounds, inverse text and block cursors. */
+export function backgroundClearColor(hex: string, allowTransparency: boolean) {
+  const [r, g, b] = parseHexColor(hex);
+  const alpha =
+    allowTransparency && /^#[\da-f]{8}$/i.test(hex.trim())
+      ? Number.parseInt(hex.trim().slice(-2), 16) / 255
+      : 1;
+  return { r: (r / 255) * alpha, g: (g / 255) * alpha, b: (b / 255) * alpha, a: alpha };
 }
 
 // ---------------------------------------------------------------------------
