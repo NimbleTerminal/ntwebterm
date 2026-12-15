@@ -1494,14 +1494,23 @@ export class GhosttyTerminal {
     }
   }
 
+  /** Replace theme defaults without resetting the running terminal. */
+  setThemeColors(config: GhosttyTerminalConfig): void {
+    // Seed partial themes from the built-in palette, not the previous theme.
+    this.exports.ghostty_terminal_set(this.handle, TerminalOption.COLOR_PALETTE, 0);
+    if (config.cursorColor === undefined) {
+      this.exports.ghostty_terminal_set(this.handle, TerminalOption.COLOR_CURSOR, 0);
+    }
+    this.applyConfig(config);
+  }
+
   /**
-   * Apply user-supplied colors + palette overrides to the freshly-created
-   * terminal via ghostty_terminal_set(COLOR_*).
+   * Apply user-supplied colors + palette overrides via ghostty_terminal_set(COLOR_*).
    *
    * For the palette: the new C ABI takes a full 256-entry array, but coder's
    * config carries only the legacy 16 ANSI entries (each as a 0xRRGGBB int,
-   * 0 meaning "use default"). To preserve indices ≥16 we read the existing
-   * default palette first, overlay the non-zero entries from config, and
+   * undefined meaning "use default"). To preserve indices ≥16 we read the existing
+   * default palette first, overlay the defined entries from config, and
    * write the merged 768-byte buffer back.
    */
   private applyConfig(config: GhosttyTerminalConfig): void {
