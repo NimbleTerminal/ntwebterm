@@ -15,6 +15,7 @@
  */
 
 import type { RowBidiMapper } from './bidi';
+import { canvasGeometry, canvasPoint } from './canvas-coordinates';
 import { writeTextToClipboard } from './clipboard';
 import { EventEmitter } from './event-emitter';
 import type { GhosttyTerminal } from './ghostty';
@@ -455,12 +456,11 @@ export class SelectionManager {
    */
   private pointerToCell(clientX: number, clientY: number): PointerCell {
     const m = this.renderer.getMetrics();
-    const rect = this.renderer.canvas.getBoundingClientRect();
+    const rect = canvasGeometry(this.renderer.canvas);
     const { cw, ch } = this.cellPixels();
     const cols = this.terminal.cols;
     const rows = this.terminal.rows;
-    const px = clientX - rect.left;
-    const py = clientY - rect.top;
+    const { x: px, y: py } = canvasPoint(rect, clientX, clientY);
     const visualCol = Math.max(0, Math.min(Math.floor(px / m.width), cols - 1));
     const row = Math.max(0, Math.min(Math.floor(py / m.height), rows - 1));
     const inside = (offset: number, extent: number) => Math.min(Math.max(offset, 0), extent - 0.01);
