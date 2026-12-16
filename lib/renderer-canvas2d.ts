@@ -489,8 +489,8 @@ export class CanvasRenderer implements Renderer {
     // Multiple update() calls are safe - dirty state persists until clearDirty().
     const cursor = buffer.getCursor();
     const dims = buffer.getDimensions();
-    // Snapshot lazily, once per frame. Ghostty's getLine rebuilds the whole
-    // viewport, so calling it for each row makes painting quadratic in rows.
+    // Snapshot lazily, once per frame, to avoid repeated iterator setup
+    // and copying every cell through getLine.
     let viewport: GhosttyCell[] | undefined;
     const getScreenLine = (y: number): GhosttyCell[] | null => {
       if (y < 0 || y >= dims.rows) return null;

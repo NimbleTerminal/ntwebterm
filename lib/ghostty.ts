@@ -1080,6 +1080,9 @@ export class GhosttyTerminal {
   private pendingResizeRequests: ResizeRequest[] = [];
   /** Answers CSI ? 996 n synchronously; undefined ignores the query. */
   private colorSchemeProvider?: () => ColorScheme;
+  // Private, never shared with the renderer or getLine callers. Only active
+  // screen rows are cached. Scrollback has its own grid reader.
+  private lastLine?: { row: number; cells: GhosttyCell[] };
   private renderHeld = false;
   private hasCapturedHoldFrame = false;
   private hyperlinkIdsByUri = new Map<string, number>();
@@ -1717,6 +1720,7 @@ export class GhosttyTerminal {
     new Uint8Array(this.memory.buffer).set(bytes, ptr);
     const previousPngLimit = this.callbackRegistry?.pngLimit.bytes;
     if (this.callbackRegistry) this.callbackRegistry.pngLimit.bytes = this.imageStorageLimit;
+    this.lastLine = undefined;
     this.inVtWrite = true;
     try {
       this.exports.ghostty_terminal_vt_write(this.handle, ptr, bytes.length);
@@ -1784,6 +1788,7 @@ export class GhosttyTerminal {
    */
   reset(): void {
     if (this.deferWhileWriting(() => this.reset())) return;
+    this.lastLine = undefined;
     this.exports.ghostty_terminal_reset(this.handle);
     this.renderHeld = false;
     this.hasCapturedHoldFrame = false;
@@ -1814,6 +1819,7 @@ export class GhosttyTerminal {
     // calls before it will have set, not the size at the time it was queued.
     if (this.deferWhileWriting(() => this.resize(cols, rows))) return;
     if (cols === this._cols && rows === this._rows) return;
+    this.lastLine = undefined;
     this._cols = cols;
     this._rows = rows;
     this.imageEpoch++;
@@ -2094,6 +2100,7 @@ export class GhosttyTerminal {
     const w = Math.max(1, Math.round(cellWidthPx));
     const h = Math.max(1, Math.round(cellHeightPx));
     if (w === this.cellWidthPx && h === this.cellHeightPx) return;
+    this.lastLine = undefined;
     this.cellWidthPx = w;
     this.cellHeightPx = h;
     this.imageEpoch++;
@@ -2103,6 +2110,7 @@ export class GhosttyTerminal {
   free(): void {
     if (this.freed) return;
     if (this.deferWhileWriting(() => this.free())) return;
+    this.lastLine = undefined;
     this.freed = true;
     this.programStatusHandler = undefined;
     this.bellHandler = undefined;
@@ -2367,6 +2375,7 @@ export class GhosttyTerminal {
    * the old per-row flags as dirty even though the terminal hasn't changed.
    */
   markClean(): void {
+    this.lastLine = undefined;
     const p = this.exports.ghostty_wasm_alloc(4);
     new DataView(this.memory.buffer).setUint32(p, DirtyState.FALSE, true);
     this.exports.ghostty_render_state_set(this.renderHandle, RenderStateOption.DIRTY, p);
@@ -2425,7 +2434,12 @@ export class GhosttyTerminal {
     // Pre-zero the pool so cells we don't visit (iterator ends early, or
     // we exceed the configured cols/rows) read as empty.
     this.zeroCellPool();
+    this.readCells(this.cellPool);
+    return this.cellPool;
+  }
 
+  /** Decode a frame into the shared pool or one row into a standalone array. */
+  private readCells(target: GhosttyCell[], onlyRow?: number): void {
     // Populate the row iterator from the render state.
     // _get(state, ROW_ITERATOR, &iter) reads `*ptr` to get our pre-allocated
     // iterator handle, then re-binds it to the current frame's row data.
@@ -2466,9 +2480,14 @@ export class GhosttyTerminal {
     // Populate the row meta caches as a side effect — saves a redundant
     // iterator walk if the renderer also calls isRowDirty() / isRowWrapped()
     // on this snapshot.
-    const dirtyCache = new Array<boolean>(this._rows).fill(false);
-    const wrapCache = new Array<boolean>(this._rows).fill(false);
-    const selectionCache = new Array<RowSelection | null>(this._rows).fill(null);
+    const meta =
+      onlyRow === undefined
+        ? {
+            dirty: new Array<boolean>(this._rows).fill(false),
+            wrap: new Array<boolean>(this._rows).fill(false),
+            selection: new Array<RowSelection | null>(this._rows).fill(null),
+          }
+        : undefined;
     const selPtr = this.exports.ghostty_wasm_alloc(GhosttyRenderStateRowSelectionLayout.size);
     try {
       let row = 0;
@@ -2476,16 +2495,26 @@ export class GhosttyTerminal {
         row < this._rows &&
         this.exports.ghostty_render_state_row_iterator_next(this.rowIter)
       ) {
-        // Capture per-row dirty + wrap + selection for the caches.
-        this.exports.ghostty_render_state_row_get(this.rowIter, RenderStateRowData.DIRTY, dirtyPtr);
-        dirtyCache[row] = new DataView(this.memory.buffer).getUint8(dirtyPtr) !== 0;
+        if (onlyRow !== undefined && row < onlyRow) {
+          row++;
+          continue;
+        }
+        if (meta) {
+          // Capture per-row dirty + wrap + selection for the caches.
+          this.exports.ghostty_render_state_row_get(
+            this.rowIter,
+            RenderStateRowData.DIRTY,
+            dirtyPtr
+          );
+          meta.dirty[row] = new DataView(this.memory.buffer).getUint8(dirtyPtr) !== 0;
 
-        this.exports.ghostty_render_state_row_get(this.rowIter, RenderStateRowData.RAW, rawPtr);
-        const rowU64 = new DataView(this.memory.buffer).getBigUint64(rawPtr, true);
-        this.exports.ghostty_row_get(rowU64, RowData.WRAP_CONTINUATION, wrapPtr);
-        wrapCache[row] = new DataView(this.memory.buffer).getUint8(wrapPtr) !== 0;
-        selectionCache[row] = this.readRowSelection(selPtr);
-
+          this.exports.ghostty_render_state_row_get(this.rowIter, RenderStateRowData.RAW, rawPtr);
+          const rowU64 = new DataView(this.memory.buffer).getBigUint64(rawPtr, true);
+          this.exports.ghostty_row_get(rowU64, RowData.WRAP_CONTINUATION, wrapPtr);
+          meta.wrap[row] = new DataView(this.memory.buffer).getUint8(wrapPtr) !== 0;
+          meta.selection[row] = this.readRowSelection(selPtr);
+        }
+        const offset = onlyRow === undefined ? row * this._cols : 0;
         // Bind rowCells to this row.
         this.populateHandle(
           (out) =>
@@ -2498,7 +2527,7 @@ export class GhosttyTerminal {
           col < this._cols &&
           this.exports.ghostty_render_state_row_cells_next(this.rowCells)
         ) {
-          const cell = this.cellPool[row * this._cols + col]!;
+          const cell = target[offset + col]!;
 
           // Grapheme length. Upstream includes the base codepoint:
           //   empty cell        -> 0
@@ -2642,6 +2671,7 @@ export class GhosttyTerminal {
 
           col++;
         }
+        if (onlyRow !== undefined) break;
         row++;
       }
     } finally {
@@ -2658,10 +2688,11 @@ export class GhosttyTerminal {
       this.exports.ghostty_wasm_free(selPtr, GhosttyRenderStateRowSelectionLayout.size);
     }
 
-    this.rowDirtyCache = dirtyCache;
-    this.rowWrapCache = wrapCache;
-    this.rowSelectionCache = selectionCache;
-    return this.cellPool;
+    if (meta) {
+      this.rowDirtyCache = meta.dirty;
+      this.rowWrapCache = meta.wrap;
+      this.rowSelectionCache = meta.selection;
+    }
   }
 
   /**
@@ -2702,20 +2733,21 @@ export class GhosttyTerminal {
   // Compatibility methods (delegate to render state)
   // ==========================================================================
 
-  /**
-   * Get line - for compatibility, extracts from viewport.
-   * Ensures render state is fresh by calling update().
-   * Returns a COPY of the cells to avoid pool reference issues.
-   */
+  /** Return independent cells, including the mutable grapheme arrays. */
   getLine(y: number): GhosttyCell[] | null {
-    if (y < 0 || y >= this._rows) return null;
-    // Call update() to ensure render state is fresh.
-    // This is safe to call multiple times - dirty state persists until markClean().
-    this.update();
-    const viewport = this.getViewport();
-    const start = y * this._cols;
-    // Return deep copies to avoid cell pool reference issues
-    return viewport.slice(start, start + this._cols).map((cell) => ({ ...cell }));
+    if (!Number.isInteger(y) || y < 0 || y >= this._rows) return null;
+    let line = this.lastLine;
+    if (line?.row !== y) {
+      this.update();
+      const cells = Array.from({ length: this._cols }, () => this.makeEmptyCell());
+      this.readCells(cells, y);
+      // A synchronous VT callback can observe an intermediate grid. A held
+      // frame can also differ from the live grid until the hold is released.
+      if (this.inVtWrite || this.renderHeld) return cells;
+      line = { row: y, cells };
+      this.lastLine = line;
+    }
+    return line.cells.map((cell) => ({ ...cell, grapheme: cell.grapheme?.slice() ?? null }));
   }
 
   /** For compatibility with old API */
@@ -3084,6 +3116,7 @@ export class GhosttyTerminal {
 
   /** Install `sel` as the terminal's tracked selection, or clear it with null. */
   setSelection(sel: TerminalSelection | null): void {
+    this.lastLine = undefined;
     const r =
       sel === null
         ? this.exports.ghostty_terminal_set(this.handle, TerminalOption.SELECTION, 0)

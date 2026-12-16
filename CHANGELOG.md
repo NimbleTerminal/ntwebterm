@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- Mouse reporting and link hover now share a single decoded screen row. Reading a line no longer rebuilds the entire viewport, including when output changes between mouse moves.
+
 ## 0.6.2 (2026-12-09)
 
 ### Added
