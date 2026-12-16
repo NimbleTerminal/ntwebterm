@@ -6,6 +6,7 @@
 
 - Mouse reporting and link hover now share a single decoded screen row. Reading a line no longer rebuilds the entire viewport, including when output changes between mouse moves.
 - Mouse reports reach applications immediately. Their output now shares the next animation frame, while keyboard input retains immediate echo.
+- Canvas2D reads individual rows for small updates and reuses the painted row for the cursor.
 
 ## 0.6.2 (2026-12-09)
 

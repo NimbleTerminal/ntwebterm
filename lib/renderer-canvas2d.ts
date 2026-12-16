@@ -93,9 +93,6 @@ export class CanvasRenderer implements Renderer {
   // Viewport tracking (for scrolling)
   private lastViewportY: number = 0;
 
-  // Current buffer being rendered (for grapheme lookups)
-  private currentBuffer: IRenderable | null = null;
-
   /**
    * Decoded kitty graphics images, keyed by image id. Each entry caches
    * a canvas painted from the WASM-side RGBA bytes so per-frame compositing
@@ -454,13 +451,14 @@ export class CanvasRenderer implements Renderer {
     // run BEFORE invalidateNext is reset and BEFORE precomputeKittyState
     // (which mutates this.lastKittyVirtualSigs) — when the gate decides
     // to skip, none of the per-frame state should change.
-    const cursorEarly = buffer.getCursor();
+    const cursor = buffer.getCursor();
     const cursorBlinkVisible = this.cursorBlink_.isVisible();
+    const visibilityChanged = cursor.visible !== this.lastCursorVisible;
     let stateChanged =
       this.invalidateNext ||
-      cursorEarly.x !== this.lastCursorPosition.x ||
-      cursorEarly.y !== this.lastCursorPosition.y ||
-      cursorEarly.visible !== this.lastCursorVisible ||
+      cursor.x !== this.lastCursorPosition.x ||
+      cursor.y !== this.lastCursorPosition.y ||
+      visibilityChanged ||
       cursorBlinkVisible !== this.lastCursorBlinkVisible ||
       viewportY !== this.lastViewportY ||
       this.bufferAnyDirty(buffer);
@@ -473,7 +471,7 @@ export class CanvasRenderer implements Renderer {
     // body keeps lastCursorPosition / lastViewportY / invalidateNext
     // up to date through its own paths.
     const blinkStateChanged = cursorBlinkVisible !== this.lastCursorBlinkVisible;
-    this.lastCursorVisible = cursorEarly.visible;
+    this.lastCursorVisible = cursor.visible;
     this.lastCursorBlinkVisible = cursorBlinkVisible;
     this.lastSelectionSig = selSig ?? this.computeSelectionSig();
     this.lastKittyPlacementSig = kittySig ?? this.computeKittyPlacementSig(buffer);
@@ -481,16 +479,10 @@ export class CanvasRenderer implements Renderer {
     const forceAll = this.invalidateNext;
     this.invalidateNext = false;
 
-    // Store buffer reference for grapheme lookups in renderCell
-    this.currentBuffer = buffer;
     this.currentRenderBuffer = buffer;
-
-    // getCursor() calls update() internally to ensure fresh state.
-    // Multiple update() calls are safe - dirty state persists until clearDirty().
-    const cursor = buffer.getCursor();
     const dims = buffer.getDimensions();
-    // Snapshot lazily, once per frame, to avoid repeated iterator setup
-    // and copying every cell through getLine.
+    // Blink and hyperlink scans can request lines before damage is known.
+    // In that case keep their snapshot for the paint pass too.
     let viewport: GhosttyCell[] | undefined;
     const getScreenLine = (y: number): GhosttyCell[] | null => {
       if (y < 0 || y >= dims.rows) return null;
@@ -527,29 +519,6 @@ export class CanvasRenderer implements Renderer {
     if (viewportY !== this.lastViewportY) {
       forceAllMut = true;
       this.lastViewportY = viewportY;
-    }
-
-    // Check if cursor position changed or if blinking (need to redraw cursor line)
-    const cursorMoved =
-      cursor.x !== this.lastCursorPosition.x || cursor.y !== this.lastCursorPosition.y;
-    if (cursorMoved || this.cursorBlink) {
-      // Mark cursor lines as needing redraw
-      if (!forceAllMut && !buffer.isRowDirty(cursor.y)) {
-        // Need to redraw cursor line
-        const line = getScreenLine(cursor.y);
-        if (line) {
-          this.renderLine(line, cursor.y, dims.cols);
-        }
-      }
-      if (cursorMoved && this.lastCursorPosition.y !== cursor.y) {
-        // Also redraw old cursor line if cursor moved to different line
-        if (!forceAllMut && !buffer.isRowDirty(this.lastCursorPosition.y)) {
-          const line = getScreenLine(this.lastCursorPosition.y);
-          if (line) {
-            this.renderLine(line, this.lastCursorPosition.y, dims.cols);
-          }
-        }
-      }
     }
 
     // Check if we need to redraw selection-related lines
@@ -683,6 +652,19 @@ export class CanvasRenderer implements Renderer {
       }
     }
 
+    // Include cursor damage in the same pass so each row is painted once.
+    if (viewportY === 0) {
+      const previous = this.lastCursorPosition;
+      const moved = cursor.x !== previous.x || cursor.y !== previous.y;
+      if (moved || visibilityChanged || blinkStateChanged) rowsToRender.add(cursor.y);
+      if (moved && previous.y !== cursor.y) rowsToRender.add(previous.y);
+    }
+
+    // Finish dirty checks before getLine(), which refreshes render state and
+    // invalidates the row metadata. Batch dense frames to amortize iterator
+    // setup and avoid copying most of the screen one row at a time.
+    const sparse = !viewport && rowsToRender.size < dims.rows / 2;
+    let cursorLine: GhosttyCell[] | null = null;
     const fracY = viewportY > 0 ? viewportY - Math.floor(viewportY) : 0;
     const scrollOffsetY = fracY * this.metrics.height;
     if (scrollOffsetY !== 0) {
@@ -728,8 +710,8 @@ export class CanvasRenderer implements Renderer {
           line = getScreenLine(screenRow);
         }
       } else {
-        // At bottom - fetch from visible screen
-        line = getScreenLine(y);
+        line = sparse ? buffer.getLine(y) : getScreenLine(y);
+        if (y === cursor.y) cursorLine = line;
       }
 
       if (line) {
@@ -764,7 +746,8 @@ export class CanvasRenderer implements Renderer {
 
     // Render cursor (only if we're at the bottom, not scrolled)
     if (viewportY === 0 && cursor.visible && this.cursorBlink_.isVisible()) {
-      this.renderCursor(cursor.x, cursor.y);
+      cursorLine ??= viewport ? getScreenLine(cursor.y) : buffer.getLine(cursor.y);
+      this.renderCursor(cursor.x, cursor.y, cursorLine);
     }
 
     // Update last cursor position
@@ -1657,8 +1640,7 @@ export class CanvasRenderer implements Renderer {
   /**
    * Render cursor
    */
-  private renderCursor(x: number, y: number): void {
-    const line = this.currentBuffer?.getLine(y) ?? null;
+  private renderCursor(x: number, y: number, line: GhosttyCell[] | null): void {
     const map = line ? (this.bidiMapper?.getMap(line) ?? null) : null;
     const vx =
       map && !map.isIdentity && x < map.logicalToVisual.length ? map.logicalToVisual[x]! : x;

@@ -6,16 +6,63 @@
  * Full visual tests are in examples/renderer-demo.html
  */
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { RowBidiMapper } from './bidi';
 import { KITTY_PLACEHOLDER, ROWCOLUMN_DIACRITICS } from './kitty_diacritics';
 import { CanvasRenderer } from './renderer-canvas2d';
 import { DEFAULT_THEME } from './renderer-core';
 import type { IRenderable } from './renderer-types';
+import { createIsolatedTerminal } from './test-helpers';
 import type { GhosttyCell, KittyImagePixels, KittyPlacementInfo } from './types';
 import { KittyImageFormat } from './types';
 
 describe('CanvasRenderer', () => {
+  test('a one-cell change reads only the dirty row and its overflow neighbors', async () => {
+    const term = await createIsolatedTerminal({
+      renderer: 'canvas2d',
+      cols: 80,
+      rows: 24,
+      cursorBlink: false,
+    });
+    try {
+      await term.open(document.createElement('div'));
+      const renderer = term.renderer!;
+      const buffer = term.wasmTerm!;
+      term.write('\x1b[12;1H');
+      renderer.render(buffer);
+      const full = spyOn(buffer, 'getViewport');
+      const row = spyOn(buffer, 'getLine');
+      term.write('x');
+      renderer.render(buffer);
+      expect(full).not.toHaveBeenCalled();
+      expect(row.mock.calls).toEqual([[10], [11], [12]]);
+      row.mockClear();
+      term.write('\x1b[2J');
+      renderer.render(buffer);
+      expect(full).toHaveBeenCalledTimes(1);
+      expect(row).not.toHaveBeenCalled();
+    } finally {
+      term.dispose();
+    }
+  });
+
+  test('hiding a stationary cursor repaints the underlying row', async () => {
+    const term = await createIsolatedTerminal({ renderer: 'canvas2d', cursorBlink: false });
+    try {
+      await term.open(document.createElement('div'));
+      const renderer = term.renderer!;
+      const buffer = term.wasmTerm!;
+      term.write('\x1b[4;1Hhello');
+      renderer.render(buffer);
+      const paint = spyOn(renderer as any, 'renderLine');
+      term.write('\x1b[?25l');
+      renderer.render(buffer);
+      expect(paint.mock.calls.map((args) => args[1])).toEqual([3]);
+    } finally {
+      term.dispose();
+    }
+  });
+
   describe('Default Theme', () => {
     test('has all required ANSI colors', () => {
       expect(DEFAULT_THEME.black).toBe('#000000');
