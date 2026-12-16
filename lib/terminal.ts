@@ -723,15 +723,16 @@ export class Terminal implements ITerminalCore {
       this.inputHandler = new InputHandler(
         this.ghostty!,
         parent,
-        (data: string) => {
+        (data, source) => {
           // Check if stdin is disabled
           if (this.options.disableStdin) {
             return;
           }
           // Clear selection when user types
           this.selectionManager?.clearSelection();
-          this.awaitingEcho = true;
-          // Input handler fires data events
+          // Send every mouse report now, but let application redraws share the
+          // next animation frame. Preserve any pending keyboard echo.
+          if (source !== 'mouse') this.awaitingEcho = true;
           this.dataEmitter.fire(data);
         },
         () => {

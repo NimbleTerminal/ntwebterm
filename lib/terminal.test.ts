@@ -3322,6 +3322,46 @@ describe('Echo Latency Optimization', () => {
     }
   });
 
+  test('drag reports reach the application immediately but their writes share a frame', async () => {
+    const term = await createIsolatedTerminal({ renderer: 'canvas2d' });
+    try {
+      await term.open(container!);
+      term.write('\x1b[?1002h\x1b[?1006h');
+      await new Promise(requestAnimationFrame);
+      const renderer = term.renderer!;
+      const { width, height } = renderer.getMetrics();
+      const reports: string[] = [];
+      term.onData((data) => {
+        reports.push(data);
+        term.write('x');
+      });
+      const render = spyOn(renderer, 'render');
+      const pointer = (type: string, col: number) =>
+        renderer.canvas.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            buttons: type === 'mouseup' ? 0 : 1,
+            clientX: (col + 0.5) * width,
+            clientY: height / 2,
+          })
+        );
+      pointer('mousedown', 0);
+      for (let col = 1; col <= 10; col++) pointer('mousemove', col);
+      pointer('mouseup', 10);
+      expect(reports).toEqual([
+        '\x1b[<0;1;1M',
+        ...Array.from({ length: 10 }, (_, i) => '\x1b[<32;' + (i + 2) + ';1M'),
+        '\x1b[<0;11;1m',
+      ]);
+      expect(render).not.toHaveBeenCalled();
+      await new Promise(requestAnimationFrame);
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(term.wasmTerm!.getLogicalCursor().x).toBe(12);
+    } finally {
+      term.dispose();
+    }
+  });
+
   test('renders synchronously for the first write after user input', async () => {
     if (!container) return;
 

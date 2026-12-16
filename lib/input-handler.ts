@@ -241,7 +241,7 @@ export class InputHandler {
   private encoder: KeyEncoder;
   private container: HTMLElement;
   private inputElement?: HTMLElement;
-  private onDataCallback: (data: string) => void;
+  private onDataCallback: (data: string, source?: 'mouse') => void;
   private onBellCallback: () => void;
   private onKeyCallback?: (keyEvent: IKeyEvent) => void;
   private customKeyEventHandler?: (event: KeyboardEvent) => boolean;
@@ -298,7 +298,7 @@ export class InputHandler {
   constructor(
     ghostty: Ghostty,
     container: HTMLElement,
-    onData: (data: string) => void,
+    onData: (data: string, source?: 'mouse') => void,
     onBell: () => void,
     onKey?: (keyEvent: IKeyEvent) => void,
     customKeyEventHandler?: (event: KeyboardEvent) => boolean,
@@ -1025,7 +1025,7 @@ export class InputHandler {
       yInCell: cell.yInCell,
       anyButtonPressed: this.mouseButtonsPressed !== 0,
     });
-    if (bytes.length > 0) this.onDataCallback(new TextDecoder().decode(bytes));
+    if (bytes.length > 0) this.onDataCallback(new TextDecoder().decode(bytes), 'mouse');
     return true;
   }
 
