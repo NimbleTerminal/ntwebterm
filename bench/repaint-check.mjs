@@ -73,6 +73,9 @@ async function compare({ seed, steps, backend }) {
     '██▀▄',
     '\x1b[5mblink\x1b[0m',
     '\x1b[44mblue\x1b[0m',
+    // Arabic exercises shaped runs; Devanagari draws marks beyond its cell.
+    'مرحبا بالعالم',
+    'नमस्ते क्ष',
   ];
   const link = '\x1b]8;;https://example.org\x07link\x1b]8;;\x07';
   const image = '\x1b_Ga=T,f=32,s=1,v=1,i=1,c=6,r=3,C=1,z=-1;/wAA/w==\x1b\\';

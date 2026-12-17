@@ -46,7 +46,7 @@ describe('CanvasRenderer', () => {
     }
   });
 
-  test('hiding a stationary cursor repaints the underlying row', async () => {
+  test('hiding a stationary cursor repaints its row and the overflow from below', async () => {
     const term = await createIsolatedTerminal({ renderer: 'canvas2d', cursorBlink: false });
     try {
       await term.open(document.createElement('div'));
@@ -57,13 +57,13 @@ describe('CanvasRenderer', () => {
       const paint = spyOn(renderer as any, 'renderLine');
       term.write('\x1b[?25l');
       renderer.render(buffer);
-      expect(paint.mock.calls.map((args) => args[1])).toEqual([3]);
+      expect(paint.mock.calls.map((args) => args[1])).toEqual([3, 4]);
     } finally {
       term.dispose();
     }
   });
 
-  test('repaints the cursor last when glyph overflow damage reaches its neighbor', async () => {
+  test('hover on the row above the cursor leaves the cursor alone', async () => {
     const term = await createIsolatedTerminal({ renderer: 'canvas2d', cursorBlink: false });
     try {
       await term.open(document.createElement('div'));
@@ -73,10 +73,12 @@ describe('CanvasRenderer', () => {
       renderer.render(buffer);
       const cursor = spyOn(renderer as any, 'renderCursor');
       const paint = spyOn(renderer as any, 'renderLine');
-      renderer.setHoveredLinkRange({ startX: 0, endX: 2, startY: 2, endY: 2 });
+      renderer.setHoveredLinkRange({ startX: 0, endX: 2, startY: 3, endY: 3 });
       renderer.render(buffer);
-      expect(paint.mock.calls.map((args) => args[1])).toEqual([1, 2, 3, 4]);
-      expect(cursor).toHaveBeenCalledTimes(1);
+      // Row 4 is redrawn only inside row 3, to restore its upward overflow,
+      // so the cursor's own row is never touched.
+      expect(paint.mock.calls.map((args) => args[1])).toEqual([3, 4]);
+      expect(cursor).not.toHaveBeenCalled();
     } finally {
       term.dispose();
     }
@@ -100,13 +102,13 @@ describe('CanvasRenderer', () => {
       blink.mockReturnValue(false);
       renderer.render(buffer);
       expect(full).not.toHaveBeenCalled();
-      expect(row.mock.calls).toEqual([[3], [4], [5], [14]]);
+      expect(row.mock.calls).toEqual([[3], [4], [5], [14], [15]]);
       term.write('\x1b[5;1Hplain\x1b[15;1H');
       renderer.render(buffer);
       row.mockClear();
       blink.mockReturnValue(true);
       renderer.render(buffer);
-      expect(row.mock.calls).toEqual([[14]]);
+      expect(row.mock.calls).toEqual([[14], [15]]);
       expect(full).not.toHaveBeenCalled();
     } finally {
       term.dispose();
@@ -137,16 +139,16 @@ describe('CanvasRenderer', () => {
         expect(row.mock.calls.map((args) => args[0])).toEqual(rows);
       };
       renderer.setHoveredHyperlinkId(id);
-      check([2, 3, 4, 10, 11, 12]);
+      check([3, 4, 11, 12]);
       renderer.setHoveredHyperlinkId(0);
       renderer.setHoveredLinkRange({ startX: 0, endX: 18, startY: 18, endY: 18 });
-      check([2, 3, 4, 10, 11, 12, 17, 18, 19]);
+      check([3, 4, 11, 12, 18, 19]);
       renderer.setHoveredLinkRange(null);
-      check([17, 18, 19]);
+      check([18, 19]);
       term.write('\x1b[4;1Hgone');
       renderer.render(buffer);
       renderer.setHoveredHyperlinkId(id);
-      check([10, 11, 12]);
+      check([11, 12]);
     } finally {
       term.dispose();
     }

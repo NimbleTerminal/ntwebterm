@@ -35,7 +35,8 @@ Each scale gets 15 fixed steps followed by 300 seeded batches of one to three
 operations. The fixed steps exercise link hover, blinking, block glyphs,
 Kitty image placement, selection, alternate screen, scrolling and resizing.
 The random sequence mixes those kinds of state changes with cursor movement,
-erasure, wide characters, combining marks and bidirectional text. The runner
+erasure, wide characters, combining marks, bidirectional text, shaped Arabic
+runs and Devanagari marks that overflow their row. The runner
 controls blink phase and frame boundaries so both terminals see the same state.
 
 The two terminals share the rendering implementation. A bug common to both
@@ -85,12 +86,12 @@ Use Bun spies or counters at the expensive operation. Count work during the
 event under test, excluding setup and unrelated frames. These checks run
 with `bun test` and avoid machine-dependent timing limits.
 
-| Test                                           | Property                                                                                                                       |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [Screen rows](../lib/ghostty-line.test.ts)     | Mouse reporting and hover share a row decode and never read the full viewport.                                                 |
-| [Link providers](../lib/link-detector.test.ts) | Output alone triggers no scan. Repeated misses on an unchanged row share a result.                                             |
-| [Input echo](../lib/terminal.test.ts)          | Drag reports reach the application immediately and their writes share a scheduled paint.                                       |
-| [Canvas2D](../lib/renderer-canvas2d.test.ts)   | Small edits, blink and hover read affected rows, including neighbors needed for glyph overflow. Dense changes use a bulk read. |
+| Test                                           | Property                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| [Screen rows](../lib/ghostty-line.test.ts)     | Mouse reporting and hover share a row decode and never read the full viewport.                                            |
+| [Link providers](../lib/link-detector.test.ts) | Output alone triggers no scan. Repeated misses on an unchanged row share a result.                                        |
+| [Input echo](../lib/terminal.test.ts)          | Drag reports reach the application immediately and their writes share a scheduled paint.                                  |
+| [Canvas2D](../lib/renderer-canvas2d.test.ts)   | Small edits, blink and hover read affected rows, plus neighbors needed for glyph overflow. Dense changes use a bulk read. |
 
 ## Credit
 

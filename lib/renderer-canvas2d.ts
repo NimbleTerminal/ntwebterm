@@ -572,11 +572,11 @@ export class CanvasRenderer implements Renderer {
     // Track if anything was actually rendered
     let anyLinesRendered = false;
 
-    // Determine which rows need rendering.
-    // We also include adjacent rows (above and below) for each dirty row to handle
-    // glyph overflow - tall glyphs like Devanagari vowel signs can extend into
-    // adjacent rows' visual space.
+    // Rows whose glyphs may have changed. Glyph overflow is handled below.
     const rowsToRender = new Set<number>();
+    // Rows where only something drawn inside the row changed: the cursor or
+    // a hover underline. Their glyphs, and so their overflow, are unchanged.
+    const overlayRows = new Set<number>();
     for (let y = 0; y < dims.rows; y++) {
       // When scrolled, always force render all lines since we're showing scrollback
       const needsRender =
@@ -584,16 +584,11 @@ export class CanvasRenderer implements Renderer {
         forceAllMut ||
         buffer.isRowDirty(y) ||
         selectionRows.has(y) ||
-        hyperlinkRows.has(y) ||
         (blinkStateChanged && this.blinkingRows.has(y)) ||
         this.kittyDamagedRows.has(y);
 
-      if (needsRender) {
-        rowsToRender.add(y);
-        // Include adjacent rows to handle glyph overflow
-        if (y > 0) rowsToRender.add(y - 1);
-        if (y < dims.rows - 1) rowsToRender.add(y + 1);
-      }
+      if (needsRender) rowsToRender.add(y);
+      else if (hyperlinkRows.has(y)) overlayRows.add(y);
     }
 
     // Include cursor damage in the same pass so each row is painted once.
@@ -601,23 +596,28 @@ export class CanvasRenderer implements Renderer {
       const previous = this.lastCursorPosition;
       const moved = cursor.x !== previous.x || cursor.y !== previous.y;
       if (moved || visibilityChanged || (blinkStateChanged && cursor.visible))
-        rowsToRender.add(cursor.y);
-      if (moved && previous.y !== cursor.y) rowsToRender.add(previous.y);
-      // A neighboring row may draw a glyph across the cursor. Restore its
-      // backing row before compositing the cursor again.
-      if (
-        cursor.visible &&
-        cursorBlinkVisible &&
-        (rowsToRender.has(cursor.y - 1) || rowsToRender.has(cursor.y + 1))
-      ) {
-        rowsToRender.add(cursor.y);
-      }
+        overlayRows.add(cursor.y);
+      if (moved && previous.y !== cursor.y) overlayRows.add(previous.y);
     }
+
+    // Glyphs such as Devanagari vowel signs overflow their row. A full
+    // repaint goes top to bottom, so each row's clear erases the downward
+    // overflow of the row above, while upward overflow lands on the finished
+    // row above. Clip every row to its own band and the band above to match
+    // that exactly. A row whose glyphs changed may overflow upward
+    // differently, so the band above is cleared too. Any row whose band, or
+    // the band above it, was cleared is redrawn inside just those bands, so
+    // nothing is drawn twice or left stale. The cursor band is only drawn
+    // into when it was cleared.
+    const cleared = (y: number): boolean =>
+      rowsToRender.has(y) || overlayRows.has(y) || rowsToRender.has(y + 1);
+    let rowsDrawn = 0;
+    for (let y = 0; y < dims.rows; y++) if (cleared(y) || cleared(y - 1)) rowsDrawn++;
 
     // Finish dirty checks before getLine(), which refreshes render state and
     // invalidates the row metadata. Batch dense frames to amortize iterator
     // setup and avoid copying most of the screen one row at a time.
-    const sparse = rowsToRender.size < dims.rows / 2;
+    const sparse = rowsDrawn < dims.rows / 2;
     let cursorLine: GhosttyCell[] | null = null;
     const fracY = viewportY > 0 ? viewportY - Math.floor(viewportY) : 0;
     const scrollOffsetY = fracY * this.metrics.height;
@@ -638,9 +638,9 @@ export class CanvasRenderer implements Renderer {
 
     // Render each line
     for (let y = 0; y < dims.rows; y++) {
-      if (!rowsToRender.has(y)) {
-        continue;
-      }
+      const ownBand = cleared(y);
+      const bandAbove = cleared(y - 1);
+      if (!ownBand && !bandAbove) continue;
 
       anyLinesRendered = true;
 
@@ -665,11 +665,18 @@ export class CanvasRenderer implements Renderer {
         }
       } else {
         line = sparse ? buffer.getLine(y) : getScreenLine(y);
-        if (y === cursor.y) cursorLine = line;
+        if (y === cursor.y && ownBand) cursorLine = line;
       }
 
       if (line) {
+        const top = this.rowTop(bandAbove ? y - 1 : y);
+        const bottom = this.rowTop(ownBand ? y + 1 : y);
+        this.ctx.save();
+        this.ctx.beginPath();
+        this.ctx.rect(0, top, this.canvasEl.width / this.devicePixelRatio, bottom - top);
+        this.ctx.clip();
         this.renderLine(line, y, dims.cols);
+        this.ctx.restore();
       }
     }
 
@@ -745,8 +752,8 @@ export class CanvasRenderer implements Renderer {
     const lineWidth = cols * this.metrics.width;
 
     // Clear line background then fill with theme color.
-    // We clear just the cell area - glyph overflow is handled by also
-    // redrawing adjacent rows (see render() method).
+    // We clear just the cell area. render() clips each row to the bands it
+    // may draw into, which is how glyph overflow stays consistent.
     // clearRect is needed because fillRect composites rather than replaces,
     // so transparent/translucent backgrounds wouldn't clear previous content.
     this.ctx.clearRect(0, lineY, lineWidth, lineHeight);
