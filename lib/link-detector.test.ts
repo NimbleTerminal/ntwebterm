@@ -152,6 +152,25 @@ describe('link activation', () => {
     }
   });
 
+  test('unrelated output and repeated misses do not eagerly run providers', async () => {
+    let scans = 0;
+    term.registerLinkProvider({
+      provideLinks(_row, done) {
+        scans++;
+        done(undefined);
+      },
+    });
+    term.write('plain text');
+    expect(scans).toBe(0);
+    await detector.getLinkAt(0, 0);
+    await detector.getLinkAt(1, 0);
+    expect(scans).toBe(1);
+    term.write(' more');
+    expect(scans).toBe(1);
+    await detector.getLinkAt(0, 0);
+    expect(scans).toBe(2);
+  });
+
   test('leaving during a lookup prevents a late hover', async () => {
     term.write(osc('hover'));
     const lookup = spyOn(detector, 'getLinkAt');

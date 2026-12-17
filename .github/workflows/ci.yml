@@ -81,6 +81,21 @@ jobs:
       - name: Run tests
         run: bun test
 
+      - name: Install Chromium headless shell
+        run: bunx playwright install --with-deps --only-shell chromium
+
+      - name: Compare incremental and full Canvas2D repaints
+        run: bun run test:repaint
+
+      - name: Upload repaint failure images and replay trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repaint-failure
+          path: .vite/repaint/
+          if-no-files-found: ignore
+          retention-days: 7
+
   build:
     name: build
     runs-on: ubuntu-latest
