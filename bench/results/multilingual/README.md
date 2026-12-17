@@ -63,9 +63,11 @@ change:
 bun run test:multilingual:update
 ```
 
-Inspect the resulting PNGs before accepting them. The checked-in goldens were
-generated on macOS arm64 with Chrome 157. The assertion rejects a different
-platform/architecture rather than silently comparing unrelated rasterizers.
+Inspect the resulting PNGs before accepting them. The original goldens were
+generated on macOS arm64 with Chrome 157. The two Canvas2D images at DPR 1.25
+were refreshed with Chrome 159 on the same platform after aligning row
+backgrounds to device pixels. The assertion rejects a different platform or
+architecture to avoid comparing unrelated rasterizers.
 
 ## Fonts
 

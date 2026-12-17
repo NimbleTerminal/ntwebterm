@@ -29,7 +29,7 @@ import type {
   RendererOptions,
 } from './renderer-types';
 import type { SelectionManager } from './selection-manager';
-import type { GhosttyCell, ILink, KittyImagePixels, KittyPlacementInfo } from './types';
+import type { GhosttyCell, KittyImagePixels, KittyPlacementInfo } from './types';
 import { CellFlags, KittyImageFormat } from './types';
 
 // ============================================================================
@@ -241,19 +241,13 @@ export class CanvasRenderer implements Renderer {
   private hoveredHyperlinkId: number = 0;
   private previousHoveredHyperlinkId: number = 0;
 
-  // Regex link hover tracking (for links without hyperlink_id)
-  private hoveredLinkRange: {
-    startX: number;
-    startY: number;
-    endX: number;
-    endY: number;
-  } | null = null;
-  private previousHoveredLinkRange: {
-    startX: number;
-    startY: number;
-    endX: number;
-    endY: number;
-  } | null = null;
+  private hoveredLinkRange: LinkRange | null = null;
+  private previousHoveredLinkRange: LinkRange | null = null;
+
+  // These describe the pixels currently on the canvas. Rebuild each entry
+  // while painting its row, including when blinking text is in its off phase.
+  private blinkingRows = new Set<number>();
+  private rowHyperlinks = new Map<number, Set<number>>();
 
   constructor(canvas: HTMLCanvasElement, options: RendererOptions = {}) {
     this.canvasEl = canvas;
@@ -365,6 +359,8 @@ export class CanvasRenderer implements Renderer {
    * Resize canvas to fit terminal dimensions
    */
   public resize(cols: number, rows: number): void {
+    this.blinkingRows.clear();
+    this.rowHyperlinks.clear();
     const cssWidth = cols * this.metrics.width;
     const cssHeight = rows * this.metrics.height;
 
@@ -454,8 +450,12 @@ export class CanvasRenderer implements Renderer {
     const cursor = buffer.getCursor();
     const cursorBlinkVisible = this.cursorBlink_.isVisible();
     const visibilityChanged = cursor.visible !== this.lastCursorVisible;
+    const hyperlinkChanged = this.hoveredHyperlinkId !== this.previousHoveredHyperlinkId;
+    const rangeChanged = this.hoveredLinkRange !== this.previousHoveredLinkRange;
     let stateChanged =
       this.invalidateNext ||
+      hyperlinkChanged ||
+      rangeChanged ||
       cursor.x !== this.lastCursorPosition.x ||
       cursor.y !== this.lastCursorPosition.y ||
       visibilityChanged ||
@@ -481,8 +481,6 @@ export class CanvasRenderer implements Renderer {
 
     this.currentRenderBuffer = buffer;
     const dims = buffer.getDimensions();
-    // Blink and hyperlink scans can request lines before damage is known.
-    // In that case keep their snapshot for the paint pass too.
     let viewport: GhosttyCell[] | undefined;
     const getScreenLine = (y: number): GhosttyCell[] | null => {
       if (y < 0 || y >= dims.rows) return null;
@@ -552,68 +550,21 @@ export class CanvasRenderer implements Renderer {
       }
     }
 
-    // Track rows with hyperlinks that need redraw when hover changes
+    // Newly written links are already dirty. For existing links, only the
+    // rows painted with the old or new ID need their underline changed.
     const hyperlinkRows = new Set<number>();
-    const hyperlinkChanged = this.hoveredHyperlinkId !== this.previousHoveredHyperlinkId;
-    const linkRangeChanged =
-      JSON.stringify(this.hoveredLinkRange) !== JSON.stringify(this.previousHoveredLinkRange);
-
     if (hyperlinkChanged) {
-      // Find rows containing the old or new hovered hyperlink
-      // Must check the correct buffer based on viewportY (scrollback vs screen)
-      for (let y = 0; y < dims.rows; y++) {
-        let line: GhosttyCell[] | null = null;
-
-        // Same logic as rendering: fetch from scrollback or screen
-        if (viewportY > 0) {
-          if (y < viewportY && scrollbackProvider) {
-            // This row is from scrollback
-            // Floor viewportY for array access (handles fractional values during smooth scroll)
-            const scrollbackOffset = scrollbackLength - Math.floor(viewportY) + y;
-            line = scrollbackProvider.getScrollbackLine(scrollbackOffset);
-          } else {
-            // This row is from visible screen
-            const screenRow = y - Math.floor(viewportY);
-            line = getScreenLine(screenRow);
-          }
-        } else {
-          // At bottom - fetch from visible screen
-          line = getScreenLine(y);
-        }
-
-        if (line) {
-          for (const cell of line) {
-            if (
-              cell.hyperlink_id === this.hoveredHyperlinkId ||
-              cell.hyperlink_id === this.previousHoveredHyperlinkId
-            ) {
-              hyperlinkRows.add(y);
-              break; // Found hyperlink in this row
-            }
-          }
+      for (const [row, ids] of this.rowHyperlinks) {
+        if (ids.has(this.hoveredHyperlinkId) || ids.has(this.previousHoveredHyperlinkId)) {
+          hyperlinkRows.add(row);
         }
       }
-      // Update previous state
       this.previousHoveredHyperlinkId = this.hoveredHyperlinkId;
     }
-
-    // Track rows affected by link range changes (for regex URLs)
-    if (linkRangeChanged) {
-      // Add rows from old range
-      if (this.previousHoveredLinkRange) {
-        for (
-          let y = this.previousHoveredLinkRange.startY;
-          y <= this.previousHoveredLinkRange.endY;
-          y++
-        ) {
-          hyperlinkRows.add(y);
-        }
-      }
-      // Add rows from new range
-      if (this.hoveredLinkRange) {
-        for (let y = this.hoveredLinkRange.startY; y <= this.hoveredLinkRange.endY; y++) {
-          hyperlinkRows.add(y);
-        }
+    if (rangeChanged) {
+      for (const range of [this.previousHoveredLinkRange, this.hoveredLinkRange]) {
+        if (!range) continue;
+        for (let y = range.startY; y <= range.endY; y++) hyperlinkRows.add(y);
       }
       this.previousHoveredLinkRange = this.hoveredLinkRange;
     }
@@ -628,21 +579,14 @@ export class CanvasRenderer implements Renderer {
     const rowsToRender = new Set<number>();
     for (let y = 0; y < dims.rows; y++) {
       // When scrolled, always force render all lines since we're showing scrollback
-      let needsRender =
-        viewportY > 0
-          ? true
-          : forceAllMut ||
-            buffer.isRowDirty(y) ||
-            selectionRows.has(y) ||
-            hyperlinkRows.has(y) ||
-            this.kittyDamagedRows.has(y);
-
-      if (!needsRender && blinkStateChanged) {
-        const line = getScreenLine(y);
-        if (line?.some((c) => (c.flags & CellFlags.BLINK) !== 0)) {
-          needsRender = true;
-        }
-      }
+      const needsRender =
+        viewportY > 0 ||
+        forceAllMut ||
+        buffer.isRowDirty(y) ||
+        selectionRows.has(y) ||
+        hyperlinkRows.has(y) ||
+        (blinkStateChanged && this.blinkingRows.has(y)) ||
+        this.kittyDamagedRows.has(y);
 
       if (needsRender) {
         rowsToRender.add(y);
@@ -656,14 +600,24 @@ export class CanvasRenderer implements Renderer {
     if (viewportY === 0) {
       const previous = this.lastCursorPosition;
       const moved = cursor.x !== previous.x || cursor.y !== previous.y;
-      if (moved || visibilityChanged || blinkStateChanged) rowsToRender.add(cursor.y);
+      if (moved || visibilityChanged || (blinkStateChanged && cursor.visible))
+        rowsToRender.add(cursor.y);
       if (moved && previous.y !== cursor.y) rowsToRender.add(previous.y);
+      // A neighboring row may draw a glyph across the cursor. Restore its
+      // backing row before compositing the cursor again.
+      if (
+        cursor.visible &&
+        cursorBlinkVisible &&
+        (rowsToRender.has(cursor.y - 1) || rowsToRender.has(cursor.y + 1))
+      ) {
+        rowsToRender.add(cursor.y);
+      }
     }
 
     // Finish dirty checks before getLine(), which refreshes render state and
     // invalidates the row metadata. Batch dense frames to amortize iterator
     // setup and avoid copying most of the screen one row at a time.
-    const sparse = !viewport && rowsToRender.size < dims.rows / 2;
+    const sparse = rowsToRender.size < dims.rows / 2;
     let cursorLine: GhosttyCell[] | null = null;
     const fracY = viewportY > 0 ? viewportY - Math.floor(viewportY) : 0;
     const scrollOffsetY = fracY * this.metrics.height;
@@ -736,7 +690,8 @@ export class CanvasRenderer implements Renderer {
     // alpha. Placement adds/removes/moves seed kittyDamagedRows in
     // precomputeKittyState, which forces those rows into rowsToRender and
     // flips anyLinesRendered to true.
-    if (this.currentDirectPlacements.length > 0 && anyLinesRendered) {
+    const compositeImages = this.currentDirectPlacements.length > 0 && anyLinesRendered;
+    if (compositeImages) {
       this.renderKittyImages();
     }
 
@@ -744,8 +699,13 @@ export class CanvasRenderer implements Renderer {
       this.ctx.restore();
     }
 
-    // Render cursor (only if we're at the bottom, not scrolled)
-    if (viewportY === 0 && cursor.visible && this.cursorBlink_.isVisible()) {
+    // Avoid compositing a cursor twice over the same pixels on unrelated damage.
+    if (
+      viewportY === 0 &&
+      cursor.visible &&
+      cursorBlinkVisible &&
+      (cursorLine || compositeImages)
+    ) {
       cursorLine ??= viewport ? getScreenLine(cursor.y) : buffer.getLine(cursor.y);
       this.renderCursor(cursor.x, cursor.y, cursorLine);
     }
@@ -760,6 +720,14 @@ export class CanvasRenderer implements Renderer {
     this.invalidateNext = false;
   }
 
+  // Adjacent row clears must share an exact device-pixel edge. Partial
+  // coverage at fractional DPR otherwise leaves seams on sparse repaints.
+  private rowTop(row: number): number {
+    const y = row * this.metrics.height;
+    const offset = (this.lastViewportY % 1) * this.metrics.height;
+    return Math.round((y + offset) * this.devicePixelRatio) / this.devicePixelRatio - offset;
+  }
+
   /**
    * Render a single line using two-pass approach:
    * 1. First pass: Draw all cell backgrounds
@@ -772,7 +740,8 @@ export class CanvasRenderer implements Renderer {
    * cover any left-extending portions of graphemes from cell N-1.
    */
   private renderLine(line: GhosttyCell[], y: number, cols: number): void {
-    const lineY = y * this.metrics.height;
+    const lineY = this.rowTop(y);
+    const lineHeight = this.rowTop(y + 1) - lineY;
     const lineWidth = cols * this.metrics.width;
 
     // Clear line background then fill with theme color.
@@ -780,9 +749,9 @@ export class CanvasRenderer implements Renderer {
     // redrawing adjacent rows (see render() method).
     // clearRect is needed because fillRect composites rather than replaces,
     // so transparent/translucent backgrounds wouldn't clear previous content.
-    this.ctx.clearRect(0, lineY, lineWidth, this.metrics.height);
+    this.ctx.clearRect(0, lineY, lineWidth, lineHeight);
     this.ctx.fillStyle = this.theme.background;
-    this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
+    this.ctx.fillRect(0, lineY, lineWidth, lineHeight);
 
     const map = this.bidiMapper?.getMap(line) ?? null;
     const reorder = map !== null && !map.isIdentity;
@@ -793,12 +762,24 @@ export class CanvasRenderer implements Renderer {
     // PASS 1: Draw all cell backgrounds first
     // This ensures all backgrounds are painted before any text, allowing text
     // to "bleed" across cell boundaries without being covered by adjacent backgrounds
+    let blinking = false;
+    let links: Set<number> | undefined;
     for (let x = 0; x < line.length; x++) {
       const lx = reorder ? map!.visualToLogical[x]! : x;
       const cell = line[lx]!;
+      if (cell.flags & CellFlags.BLINK) blinking = true;
+      if (cell.hyperlink_id > 0) {
+        links ??= new Set();
+        links.add(cell.hyperlink_id);
+      }
       if (cell.width === 0) continue; // Skip spacer cells for wide characters
-      this.renderCellBackground(cell, x, y, lx);
+      this.renderCellBackground(cell, x, y, lx, lineY, lineHeight);
     }
+
+    if (blinking) this.blinkingRows.add(y);
+    else this.blinkingRows.delete(y);
+    if (links) this.rowHyperlinks.set(y, links);
+    else this.rowHyperlinks.delete(y);
 
     this.renderImageLayer(1, y);
 
@@ -826,9 +807,15 @@ export class CanvasRenderer implements Renderer {
    * Selection highlighting is integrated here to avoid z-order issues with
    * complex glyphs (like Devanagari) that extend outside their cell bounds.
    */
-  private renderCellBackground(cell: GhosttyCell, x: number, y: number, logicalX: number): void {
+  private renderCellBackground(
+    cell: GhosttyCell,
+    x: number,
+    y: number,
+    logicalX: number,
+    cellY: number,
+    cellHeight: number
+  ): void {
     const cellX = x * this.metrics.width;
-    const cellY = y * this.metrics.height;
     const cellWidth = this.metrics.width * cell.width;
 
     // Check if this cell is selected
@@ -837,7 +824,7 @@ export class CanvasRenderer implements Renderer {
     if (isSelected) {
       // Draw selection background (solid color, not overlay)
       this.ctx.fillStyle = this.theme.selectionBackground;
-      this.ctx.fillRect(cellX, cellY, cellWidth, this.metrics.height);
+      this.ctx.fillRect(cellX, cellY, cellWidth, cellHeight);
       return; // Selection background replaces cell background
     }
 
@@ -856,10 +843,10 @@ export class CanvasRenderer implements Renderer {
       this.ctx.fillStyle = cell.fgIsDefault
         ? this.theme.foreground
         : this.rgbToCSS(cell.fg_r, cell.fg_g, cell.fg_b);
-      this.ctx.fillRect(cellX, cellY, cellWidth, this.metrics.height);
+      this.ctx.fillRect(cellX, cellY, cellWidth, cellHeight);
     } else if (!cell.bgIsDefault) {
       this.ctx.fillStyle = this.rgbToCSS(cell.bg_r, cell.bg_g, cell.bg_b);
-      this.ctx.fillRect(cellX, cellY, cellWidth, this.metrics.height);
+      this.ctx.fillRect(cellX, cellY, cellWidth, cellHeight);
     }
   }
 
@@ -973,20 +960,15 @@ export class CanvasRenderer implements Renderer {
         this.metrics.width,
         this.metrics.height
       );
-    } else if (
-      cell.grapheme_len === 0 &&
-      (drawBoxDrawing(
-        this.ctx,
-        char,
-        cellX,
-        cellY,
-        cellWidth,
-        this.metrics.height,
-        this.fontSize
-      ) ||
-        this.renderBlockElement(cell.codepoint, cellX, cellY, cellWidth))
-    ) {
-      // handled by cell geometry
+    } else if (cell.grapheme_len === 0 && cell.codepoint >= 0x2500 && cell.codepoint <= 0x259f) {
+      const top = this.rowTop(y);
+      const height = this.rowTop(y + 1) - top;
+      if (
+        !drawBoxDrawing(this.ctx, char, cellX, top, cellWidth, height, this.fontSize) &&
+        !this.renderBlockElement(cell.codepoint, cellX, top, cellWidth, height)
+      ) {
+        this.ctx.fillText(char, textX, textY);
+      }
     } else {
       this.ctx.fillText(char, textX, textY);
     }
@@ -1296,12 +1278,12 @@ export class CanvasRenderer implements Renderer {
     codepoint: number,
     cellX: number,
     cellY: number,
-    cellWidth: number
+    cellWidth: number,
+    h: number
   ): boolean {
     if (codepoint < 0x2580 || codepoint > 0x259f) return false;
 
     const w = cellWidth;
-    const h = this.metrics.height;
 
     // Upper half ▀
     if (codepoint === 0x2580) {
@@ -1312,7 +1294,7 @@ export class CanvasRenderer implements Renderer {
     // Lower n/8 blocks ▁▂▃▄▅▆▇ + full block █ (= 8/8)
     if (codepoint >= 0x2581 && codepoint <= 0x2588) {
       const eighths = codepoint - 0x2580;
-      const blockH = Math.round((h * eighths) / 8);
+      const blockH = eighths === 8 ? h : Math.round((h * eighths) / 8);
       this.ctx.fillRect(cellX, cellY + h - blockH, w, blockH);
       return true;
     }
@@ -1452,7 +1434,7 @@ export class CanvasRenderer implements Renderer {
     const srcX = colD * srcW;
     const srcY = rowD * srcH;
     const destX = x * this.metrics.width;
-    const destY = y * this.metrics.height;
+    const destY = this.rowTop(y);
 
     // Source-rect coords are fractional whenever pixels.{width,height} doesn't
     // divide evenly by placement.{gridCols,gridRows}. With smoothing on, each
@@ -1470,7 +1452,7 @@ export class CanvasRenderer implements Renderer {
       destX,
       destY,
       this.metrics.width,
-      this.metrics.height
+      this.rowTop(y + 1) - destY
     );
     this.ctx.imageSmoothingEnabled = prevSmoothing;
     return true;
@@ -1482,12 +1464,15 @@ export class CanvasRenderer implements Renderer {
     const h = this.metrics.height;
     this.ctx.save();
     this.ctx.beginPath();
-    this.ctx.rect(0, row * h, this.canvasEl.width / this.devicePixelRatio, h);
+    const top = this.rowTop(row);
+    const bottom = this.rowTop(row + 1);
+    this.ctx.rect(0, top, this.canvasEl.width / this.devicePixelRatio, bottom - top);
     this.ctx.clip();
     this.ctx.imageSmoothingEnabled = false;
     for (const p of frame.placements) {
-      const y = p.viewportRow * h + p.offsetY;
-      if (p.layer !== layer || y >= (row + 1) * h || y + p.pixelHeight <= row * h) continue;
+      const y = this.rowTop(p.viewportRow) + p.offsetY;
+      const height = this.rowTop(p.viewportRow + p.pixelHeight / h) - this.rowTop(p.viewportRow);
+      if (p.layer !== layer || y >= bottom || y + height <= top) continue;
       const pixels = frame.pixels(p.imageId);
       if (!pixels) continue;
       let cached = this.kittyImageCache.get(p.imageId);
@@ -1519,7 +1504,7 @@ export class CanvasRenderer implements Renderer {
         p.viewportCol * this.metrics.width + p.offsetX,
         y,
         p.pixelWidth,
-        p.pixelHeight
+        height
       );
     }
     this.ctx.restore();
@@ -1645,20 +1630,21 @@ export class CanvasRenderer implements Renderer {
     const vx =
       map && !map.isIdentity && x < map.logicalToVisual.length ? map.logicalToVisual[x]! : x;
     const cursorX = vx * this.metrics.width;
-    const cursorY = y * this.metrics.height;
+    const cursorY = this.rowTop(y);
+    const cursorHeight = this.rowTop(y + 1) - cursorY;
 
     this.ctx.fillStyle = this.theme.cursor;
 
     switch (this.cursorStyle) {
       case 'block':
         // Full cell block
-        this.ctx.fillRect(cursorX, cursorY, this.metrics.width, this.metrics.height);
+        this.ctx.fillRect(cursorX, cursorY, this.metrics.width, cursorHeight);
         // Re-draw character under cursor with cursorAccent color
         {
           if (line?.[x]) {
             this.ctx.save();
             this.ctx.beginPath();
-            this.ctx.rect(cursorX, cursorY, this.metrics.width, this.metrics.height);
+            this.ctx.rect(cursorX, cursorY, this.metrics.width, cursorHeight);
             this.ctx.clip();
             if (line[x].width === 0 && x > 0 && line[x - 1]?.width === 2) {
               const leadX = x - 1;
@@ -1692,10 +1678,10 @@ export class CanvasRenderer implements Renderer {
 
       case 'underline':
         // Underline at bottom of cell
-        const underlineHeight = Math.max(2, Math.floor(this.metrics.height * 0.15));
+        const underlineHeight = Math.max(2, Math.floor(cursorHeight * 0.15));
         this.ctx.fillRect(
           cursorX,
-          cursorY + this.metrics.height - underlineHeight,
+          cursorY + cursorHeight - underlineHeight,
           this.metrics.width,
           underlineHeight
         );
@@ -1704,7 +1690,7 @@ export class CanvasRenderer implements Renderer {
       case 'bar':
         // Vertical bar at left of cell
         const barWidth = Math.max(2, Math.floor(this.metrics.width * 0.15));
-        this.ctx.fillRect(cursorX, cursorY, barWidth, this.metrics.height);
+        this.ctx.fillRect(cursorX, cursorY, barWidth, cursorHeight);
         break;
     }
   }
@@ -1858,7 +1844,6 @@ export class CanvasRenderer implements Renderer {
   public setHoveredHyperlinkId(hyperlinkId: number): void {
     if (this.hoveredHyperlinkId === hyperlinkId) return;
     this.hoveredHyperlinkId = hyperlinkId;
-    this.invalidateNext = true;
     this.onRequestRender?.();
   }
 
@@ -1866,20 +1851,9 @@ export class CanvasRenderer implements Renderer {
    * Set the currently hovered link range for rendering underlines (for regex-detected URLs)
    * Pass null to clear the hover state
    */
-  public setHoveredLinkRange(
-    range: {
-      startX: number;
-      startY: number;
-      endX: number;
-      endY: number;
-    } | null
-  ): void {
-    // Coarse change check — link-detection is rate-limited upstream and
-    // these setters are only called on hover transitions, so identity
-    // comparison is enough to dedupe back-to-back clears.
+  public setHoveredLinkRange(range: LinkRange | null): void {
     if (this.hoveredLinkRange === range) return;
     this.hoveredLinkRange = range;
-    this.invalidateNext = true;
     this.onRequestRender?.();
   }
 

@@ -63,6 +63,95 @@ describe('CanvasRenderer', () => {
     }
   });
 
+  test('repaints the cursor last when glyph overflow damage reaches its neighbor', async () => {
+    const term = await createIsolatedTerminal({ renderer: 'canvas2d', cursorBlink: false });
+    try {
+      await term.open(document.createElement('div'));
+      const renderer = term.renderer!;
+      const buffer = term.wasmTerm!;
+      term.write('\x1b[5;1H');
+      renderer.render(buffer);
+      const cursor = spyOn(renderer as any, 'renderCursor');
+      const paint = spyOn(renderer as any, 'renderLine');
+      renderer.setHoveredLinkRange({ startX: 0, endX: 2, startY: 2, endY: 2 });
+      renderer.render(buffer);
+      expect(paint.mock.calls.map((args) => args[1])).toEqual([1, 2, 3, 4]);
+      expect(cursor).toHaveBeenCalledTimes(1);
+    } finally {
+      term.dispose();
+    }
+  });
+
+  test('blink reads the cursor and rows with blinking text until overwritten', async () => {
+    const term = await createIsolatedTerminal({
+      renderer: 'canvas2d',
+      rows: 24,
+      cursorBlink: false,
+    });
+    try {
+      await term.open(document.createElement('div'));
+      const renderer = term.renderer!;
+      const buffer = term.wasmTerm!;
+      const blink = spyOn((renderer as any).cursorBlink_, 'isVisible');
+      term.write('\x1b[5;1H\x1b[5mblink\x1b[0m\x1b[15;1H');
+      renderer.render(buffer);
+      const full = spyOn(buffer, 'getViewport');
+      const row = spyOn(buffer, 'getLine');
+      blink.mockReturnValue(false);
+      renderer.render(buffer);
+      expect(full).not.toHaveBeenCalled();
+      expect(row.mock.calls).toEqual([[3], [4], [5], [14]]);
+      term.write('\x1b[5;1Hplain\x1b[15;1H');
+      renderer.render(buffer);
+      row.mockClear();
+      blink.mockReturnValue(true);
+      renderer.render(buffer);
+      expect(row.mock.calls).toEqual([[14]]);
+      expect(full).not.toHaveBeenCalled();
+    } finally {
+      term.dispose();
+    }
+  });
+
+  test('hover repaints old and new ranges and all rows sharing a nonzero OSC 8 ID', async () => {
+    const term = await createIsolatedTerminal({
+      renderer: 'canvas2d',
+      rows: 24,
+      cursorBlink: false,
+    });
+    try {
+      await term.open(document.createElement('div'));
+      const renderer = term.renderer!;
+      const buffer = term.wasmTerm!;
+      const osc = '\x1b]8;;https://example.org\x07link\x1b]8;;\x07';
+      term.write('\x1b[?25l\x1b[4;1H' + osc + '\x1b[12;1H' + osc + '\x1b[19;1Hhttps://example.com');
+      renderer.render(buffer);
+      const id = buffer.getLine(3)![0]!.hyperlink_id;
+      expect(id).toBeGreaterThan(0);
+      const full = spyOn(buffer, 'getViewport');
+      const row = spyOn(buffer, 'getLine');
+      const check = (rows: number[]) => {
+        row.mockClear();
+        renderer.render(buffer);
+        expect(full).not.toHaveBeenCalled();
+        expect(row.mock.calls.map((args) => args[0])).toEqual(rows);
+      };
+      renderer.setHoveredHyperlinkId(id);
+      check([2, 3, 4, 10, 11, 12]);
+      renderer.setHoveredHyperlinkId(0);
+      renderer.setHoveredLinkRange({ startX: 0, endX: 18, startY: 18, endY: 18 });
+      check([2, 3, 4, 10, 11, 12, 17, 18, 19]);
+      renderer.setHoveredLinkRange(null);
+      check([17, 18, 19]);
+      term.write('\x1b[4;1Hgone');
+      renderer.render(buffer);
+      renderer.setHoveredHyperlinkId(id);
+      check([10, 11, 12]);
+    } finally {
+      term.dispose();
+    }
+  });
+
   describe('Default Theme', () => {
     test('has all required ANSI colors', () => {
       expect(DEFAULT_THEME.black).toBe('#000000');
@@ -324,6 +413,51 @@ describe('CanvasRenderer', () => {
       renderer.destroy();
     });
 
+    test('adjacent row clears share physical pixel boundaries at fractional DPR', () => {
+      const renderer = new CanvasRenderer(document.createElement('canvas'), {
+        devicePixelRatio: 1.25,
+      });
+      (renderer as any).metrics = { width: 10, height: 23, baseline: 17 };
+      const clear = spyOn((renderer as any).ctx, 'clearRect');
+      const stub = makeStub({ cols: 4, rows: 4, placements: [], pixelsByImageId: new Map() });
+      renderer.render(stub);
+      const rows = clear.mock.calls.slice(-4);
+      expect(rows).toHaveLength(4);
+      for (const [y, args] of rows.entries()) {
+        expect(args[1] * 1.25).toBeCloseTo(Math.round(y * 23 * 1.25));
+        expect((args[1] + args[3]) * 1.25).toBeCloseTo(Math.round((y + 1) * 23 * 1.25));
+      }
+      clear.mockRestore();
+      renderer.destroy();
+    });
+
+    test('fractional DPR aligns block fills and image clips with row clears', () => {
+      const renderer = new CanvasRenderer(document.createElement('canvas'), {
+        devicePixelRatio: 1.25,
+      });
+      const r = renderer as any;
+      r.metrics = { width: 10, height: 23, baseline: 17 };
+      const stub = makeStub({ cols: 4, rows: 4, placements: [], pixelsByImageId: new Map() });
+      const line = stub.getViewport().slice(0, 4);
+      line[0] = { ...line[0]!, codepoint: 0x2588 };
+      const fills = spyOn(r.ctx, 'fillRect');
+      const clips = spyOn(r.ctx, 'rect');
+      r.imageFrame = { placements: [] };
+      try {
+        r.renderLine(line, 2, 4);
+        const rects = [fills.mock.calls[0], fills.mock.calls[1], ...clips.mock.calls];
+        expect(rects).toHaveLength(5);
+        for (const rect of rects) {
+          expect(rect![1] * 1.25).toBeCloseTo(58);
+          expect((rect![1] + rect![3]) * 1.25).toBeCloseTo(86);
+        }
+      } finally {
+        fills.mockRestore();
+        clips.mockRestore();
+        renderer.destroy();
+      }
+    });
+
     test('fractional DPR does not clear the canvas again on each dirty frame', () => {
       const canvas = document.createElement('canvas');
       // Browser canvas dimensions are unsigned integers. Emulate that
@@ -468,11 +602,7 @@ describe('CanvasRenderer', () => {
         }
       }
 
-      // Each setter that mutates visible renderer state must mark
-      // invalidateNext = true so the new top-of-render gate doesn't
-      // swallow it. Pre-frame-skip these survived because the renderer
-      // walked all rows on every call; with the gate they need an
-      // explicit invalidation signal.
+      // Both full invalidation and row-specific hover changes must wake the renderer.
       expectMutatorBreaksSkip('setTheme', () =>
         renderer.setTheme({ background: '#123456' } as Parameters<typeof renderer.setTheme>[0])
       );

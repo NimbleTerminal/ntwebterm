@@ -6,12 +6,14 @@
 
 - Link detection discards outdated results after output, reset, or resize. A click during hover now waits for the same lookup, and links follow text when a resize reflows the screen.
 - Delayed single-row links remain usable while other rows update. A provider that fails or takes longer than one second no longer blocks other providers indefinitely.
+- Canvas2D aligns row backgrounds, block glyphs, and Kitty image slices to device pixels to prevent seams at fractional display scales. Repainting adjacent rows preserves the cursor.
 
 ### Performance
 
 - Mouse reporting and link hover now share a single decoded screen row. Reading a line no longer rebuilds the entire viewport, including when output changes between mouse moves.
 - Mouse reports reach applications immediately. Their output now shares the next animation frame, while keyboard input retains immediate echo.
 - Canvas2D reads individual rows for small updates and reuses the painted row for the cursor.
+- Canvas2D tracks blinking text and OSC 8 links while painting. Cursor blinking and link hover can now repaint just the affected rows and their neighbors.
 
 ## 0.6.2 (2026-12-09)
 
