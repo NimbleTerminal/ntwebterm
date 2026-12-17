@@ -6,7 +6,59 @@
  * providers (e.g. OSC8) take precedence over later ones (e.g. regex).
  */
 
-import type { IBufferCellPosition, ILink, ILinkProvider } from './types';
+import type { IBufferLine } from './interfaces';
+import type { ILink, ILinkProvider } from './types';
+
+const PROVIDER_TIMEOUT_MS = 1000;
+
+interface Scan {
+  line: IBufferLine;
+  revision: number;
+  done?: Promise<void>;
+}
+
+// Buffer lines own copies of their cells. Only compare them when output
+// arrived during a lookup, never on each incoming write.
+function sameRow(a: IBufferLine, b: IBufferLine | undefined): boolean {
+  if (!b || a.length !== b.length || a.isWrapped !== b.isWrapped) return false;
+  for (let x = 0; x < a.length; x++) {
+    const left = a.getCell(x);
+    const right = b.getCell(x);
+    if (
+      left?.getChars() !== right?.getChars() ||
+      left?.getWidth() !== right?.getWidth() ||
+      left?.getHyperlinkId() !== right?.getHyperlinkId()
+    )
+      return false;
+  }
+  return true;
+}
+
+// A broken extension must not prevent other providers from supplying links.
+function queryProvider(provider: ILinkProvider, row: number): Promise<ILink[] | undefined> {
+  return new Promise((resolve) => {
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (links?: ILink[]) => {
+      if (finished) return;
+      finished = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(links);
+    };
+    const fail = (error: unknown) => {
+      if (!finished) console.warn('Link provider failed:', error);
+      finish();
+    };
+    try {
+      // The callback API also accepts async implementations that can reject.
+      const result: unknown = provider.provideLinks(row, finish);
+      if (result instanceof Promise) result.catch(fail);
+      if (!finished) timer = setTimeout(finish, PROVIDER_TIMEOUT_MS);
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
 
 /**
  * Manages link detection across multiple providers with intelligent caching
@@ -19,6 +71,14 @@ export class LinkDetector {
 
   // Track which rows have been scanned to avoid redundant provider calls
   private scannedRows = new Set<number>();
+
+  private pendingScans = new Map<number, Scan>();
+  private generation = 0;
+
+  /** Callers must also check this after awaiting a cached result. */
+  get revision(): number {
+    return this.generation;
+  }
 
   // Terminal instance for buffer access
   constructor(private terminal: ITerminalForLinkDetector) {}
@@ -57,7 +117,14 @@ export class LinkDetector {
 
     // Slow path: scan this row if not already scanned
     if (!this.scannedRows.has(row)) {
-      await this.scanRow(row);
+      let scan = this.pendingScans.get(row);
+      if (!scan || (scan.revision !== this.generation && !sameRow(scan.line, line))) {
+        scan = { line, revision: this.generation };
+        this.pendingScans.set(row, scan);
+        scan.done = this.scanRow(row, scan);
+      }
+      await scan.done;
+      if (scan.revision !== this.generation) return undefined;
     }
 
     // Check cache again after scanning
@@ -73,35 +140,38 @@ export class LinkDetector {
   /**
    * Scan a row for links using all registered providers
    */
-  private async scanRow(row: number): Promise<void> {
-    this.scannedRows.add(row);
-
-    const allLinks: ILink[] = [];
-
-    // Query all providers
-    for (const provider of this.providers) {
-      const links = await new Promise<ILink[] | undefined>((resolve) => {
-        provider.provideLinks(row, resolve);
-      });
-
-      if (links) {
-        allLinks.push(...links);
+  private async scanRow(row: number, scan: Scan): Promise<void> {
+    try {
+      const allLinks: ILink[] = [];
+      for (const provider of this.providers) {
+        const links = await queryProvider(provider, row);
+        if (this.pendingScans.get(row) !== scan) return;
+        if (links) allLinks.push(...links);
       }
-    }
-
-    // Cache all discovered links
-    for (const link of allLinks) {
-      this.cacheLink(link);
+      if (scan.revision !== this.generation) {
+        // A multi-row match cannot be validated against just this row.
+        if (!sameRow(scan.line, this.terminal.buffer.active.getLine(row))) return;
+        scan.revision = this.generation;
+        if (allLinks.some((link) => link.range.start.y !== row || link.range.end.y !== row)) {
+          for (const link of allLinks) {
+            if (link.range.start.y === row && link.range.end.y === row) this.cacheLink(link);
+          }
+          return;
+        }
+      }
+      this.scannedRows.add(row);
+      for (const link of allLinks) this.cacheLink(link);
+    } finally {
+      if (this.pendingScans.get(row) === scan) this.pendingScans.delete(row);
     }
   }
 
-  /**
-   * Cache a link for fast lookup
-   *
-   * Note: We cache by position range, not hyperlink_id, because the WASM
-   * returns hyperlink_id as a boolean (0 or 1), not a unique identifier.
-   * The actual unique identifier is the URI which is retrieved separately.
-   */
+  isCurrent(link: ILink): boolean {
+    const { start, end } = link.range;
+    return this.linkCache.get(`r${start.y}:${start.x}-${end.x}`) === link;
+  }
+
+  /** Cache by range so provider precedence applies to overlapping matches. */
   private cacheLink(link: ILink): void {
     // Cache by position range - this uniquely identifies links even when
     // multiple OSC 8 links exist on the same line
@@ -144,7 +214,9 @@ export class LinkDetector {
    * Invalidate cache when terminal content changes
    * Should be called on terminal write, resize, or clear
    */
-  invalidateCache(): void {
+  invalidateCache(preservePending = false): void {
+    this.generation++;
+    if (!preservePending) this.pendingScans.clear();
     this.linkCache.clear();
     this.scannedRows.clear();
   }
@@ -154,6 +226,8 @@ export class LinkDetector {
    * Used when only part of the terminal changed
    */
   invalidateRows(startRow: number, endRow: number): void {
+    this.generation++;
+    this.pendingScans.clear();
     // Remove scanned markers
     for (let row = startRow; row <= endRow; row++) {
       this.scannedRows.delete(row);
@@ -182,8 +256,7 @@ export class LinkDetector {
    * Dispose and cleanup
    */
   dispose(): void {
-    this.linkCache.clear();
-    this.scannedRows.clear();
+    this.invalidateCache();
 
     // Dispose all providers
     for (const provider of this.providers) {
@@ -200,16 +273,7 @@ export class LinkDetector {
 export interface ITerminalForLinkDetector {
   buffer: {
     active: {
-      getLine(y: number):
-        | {
-            length: number;
-            getCell(x: number):
-              | {
-                  getHyperlinkId(): number;
-                }
-              | undefined;
-          }
-        | undefined;
+      getLine(y: number): IBufferLine | undefined;
     };
   };
 }

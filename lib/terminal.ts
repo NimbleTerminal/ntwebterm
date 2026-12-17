@@ -98,6 +98,7 @@ export class Terminal implements ITerminalCore {
   // Link detection system
   private linkDetector?: LinkDetector;
   private currentHoveredLink?: ILink;
+  private hoverRequest = 0;
   private mouseMoveThrottleTimeout?: number;
   private pendingMouseMove?: MouseEvent;
 
@@ -984,6 +985,8 @@ export class Terminal implements ITerminalCore {
     const prevScrollback = this.wasmTerm!.getScrollbackLength();
     const wasAlternate = this.wasmTerm!.isAlternateScreen();
 
+    // Invalidate before parsed-output listeners can query the new contents.
+    this.linkDetector?.invalidateCache(true);
     // Write directly to WASM terminal (handles VT parsing internally)
     this.wasmTerm!.write(
       data,
@@ -993,6 +996,7 @@ export class Terminal implements ITerminalCore {
 
     const isAlternate = this.wasmTerm!.isAlternateScreen();
     if (isAlternate !== wasAlternate) {
+      this.linkDetector?.invalidateCache();
       this.altWheelRemainder = 0;
       this.buffer._fireBufferChange(this.buffer.active);
     }
@@ -1003,9 +1007,6 @@ export class Terminal implements ITerminalCore {
     // These need to be sent back to the PTY via onData
     this.processTerminalResponses();
     this.reportFocusIfEnabled();
-
-    // Invalidate link cache (content changed)
-    this.linkDetector?.invalidateCache();
 
     // Keep the viewport parked when the user is reading scrollback history;
     // compensate for newly scrolled-off rows so the viewed lines stay in place.
@@ -1155,6 +1156,9 @@ export class Terminal implements ITerminalCore {
 
       // Resize WASM terminal (may reallocate buffers, invalidating TypedArray views)
       this.wasmTerm!.resize(cols, rows);
+      // Reflow can move links onto rows previously scanned as empty.
+      this.linkDetector?.invalidateCache();
+      this.handleMouseLeave();
 
       // Clamp viewportY to the new scrollback length after reflow
       const maxScroll = this.getScrollbackLength();
@@ -1244,6 +1248,7 @@ export class Terminal implements ITerminalCore {
 
     this.selectionManager?.clearSelection();
     this.linkDetector?.invalidateCache();
+    this.handleMouseLeave();
 
     if (wasAlternate) {
       this.buffer._fireBufferChange(this.buffer.active);
@@ -2174,9 +2179,17 @@ export class Terminal implements ITerminalCore {
 
     // Make async call non-blocking - don't await. Use the logical column
     // (lx) computed above from this same `line` — link ranges are logical.
+    const request = ++this.hoverRequest;
+    const revision = this.linkDetector.revision;
     this.linkDetector
       .getLinkAt(lx, bufferRow)
       .then((link) => {
+        if (request !== this.hoverRequest) return;
+        if (
+          revision !== this.linkDetector?.revision &&
+          !(link && this.linkDetector?.isCurrent(link))
+        )
+          return;
         // Update hover state for cursor changes and click handling
         if (link !== this.currentHoveredLink) {
           // Notify old link we're leaving
@@ -2272,6 +2285,8 @@ export class Terminal implements ITerminalCore {
   private handleFocusOut = (e: FocusEvent): void => this.reportFocus(false, e);
 
   private handleMouseLeave = (): void => {
+    this.hoverRequest++;
+    this.pendingMouseMove = undefined;
     // Clear hyperlink underline
     if (this.renderer && this.wasmTerm) {
       const previousHyperlinkId = this.previousHoveredHyperlinkId;
@@ -2346,8 +2361,7 @@ export class Terminal implements ITerminalCore {
     // visual (pixel-derived) column before hit-testing.
     const linkCol = line ? this.visualColToLogical(line, x) : x;
     const link = await this.linkDetector.getLinkAt(linkCol, bufferRow);
-
-    if (link) {
+    if (link && this.linkDetector?.isCurrent(link)) {
       // Activate link
       link.activate(e);
 

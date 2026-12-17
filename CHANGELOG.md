@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Link detection discards outdated results after output, reset, or resize. A click during hover now waits for the same lookup, and links follow text when a resize reflows the screen.
+- Delayed single-row links remain usable while other rows update. A provider that fails or takes longer than one second no longer blocks other providers indefinitely.
+
 ### Performance
 
 - Mouse reporting and link hover now share a single decoded screen row. Reading a line no longer rebuilds the entire viewport, including when output changes between mouse moves.
