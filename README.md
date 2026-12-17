@@ -528,6 +528,10 @@ functionality.
 bun run build
 ```
 
+[Renderer regression testing](./docs/renderer-testing.md) explains how to run
+the seeded repaint comparisons, reproduce a CI failure, and check how much
+work a frame does. The approach draws on Ghostty’s incremental render tests.
+
 Mitchell Hashimoto (author of Ghostty) has [been working](https://mitchellh.com/writing/libghostty-is-coming) on `libghostty` which makes this all possible. The patches are very minimal thanks to the work the Ghostty team has done, and we expect them to get smaller.
 
 This library will eventually consume a native Ghostty WASM distribution once available, and will continue to provide an xterm.js compatible API.

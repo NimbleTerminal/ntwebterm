@@ -34,12 +34,10 @@ Start Vite in one terminal:
 bun run dev
 ```
 
-Playwright is an optional external tool for this suite, matching the existing
-renderer-check scripts. For a local ignored installation:
+Playwright is installed by `bun install`. With Chrome available, run the
+following in a second terminal.
 
 ```bash
-npm install --prefix .vite/multilingual-tools playwright
-export PLAYWRIGHT_MODULE="$PWD/.vite/multilingual-tools/node_modules/playwright/index.mjs"
 bun run test:multilingual
 ```
 
