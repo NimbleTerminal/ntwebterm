@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.3 (2026-12-17)
+
+Mouse movement and dragging take less work, especially in applications that redraw continuously. Links stay clickable while other rows update. Canvas2D fixes visible seams at fractional display scales and stray pixels around Arabic and Devanagari text.
 
 ### Fixed
 
@@ -15,6 +17,10 @@
 - Mouse reports reach applications immediately. Their output now shares the next animation frame, while keyboard input retains immediate echo.
 - Canvas2D reads individual rows for small updates and reuses the painted row for the cursor.
 - Canvas2D tracks blinking text and OSC 8 links while painting. Cursor blinking and link hover repaint just the affected row, plus any overflow from the row below.
+
+### Testing
+
+- Chromium CI now compares incremental redraws pixel by pixel with full repaints across Canvas2D, WebGL2, and WebGPU. Each test uses a seed so developers can replay the same sequence of updates locally. See the [renderer testing guide](https://github.com/NimbleTerminal/ntwebterm/blob/v0.6.3/docs/renderer-testing.md).
 
 ## 0.6.2 (2026-12-09)
 
