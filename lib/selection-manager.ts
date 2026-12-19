@@ -622,7 +622,10 @@ export class SelectionManager {
     // Right click: park the hidden textarea under the pointer with the
     // selected text so the browser's context menu offers Copy.
     this.boundContextMenuHandler = (e: MouseEvent) => {
+      if (this.contextMenuTimeoutId !== null) clearTimeout(this.contextMenuTimeoutId);
+      this.boundResetTextarea?.();
       this.textarea.style.position = 'fixed';
+      this.textarea.style.transform = 'none';
       this.textarea.style.left = `${e.clientX}px`;
       this.textarea.style.top = `${e.clientY}px`;
       this.textarea.style.width = '1px';
@@ -641,27 +644,30 @@ export class SelectionManager {
       }
       this.textarea.focus();
 
-      if (this.contextMenuTimeoutId !== null) clearTimeout(this.contextMenuTimeoutId);
-      this.boundResetTextarea?.();
       this.contextMenuTimeoutId = setTimeout(() => {
         this.contextMenuTimeoutId = null;
         const resetTextarea = () => {
           this.textarea.style.pointerEvents = 'none';
-          this.textarea.style.zIndex = '-10';
-          this.textarea.style.width = '0';
-          this.textarea.style.height = '0';
+          this.textarea.style.zIndex = '';
+          this.textarea.style.position = 'absolute';
+          this.textarea.style.transform = 'var(--ime-offset)';
+          this.textarea.style.height = '1lh';
           this.textarea.style.left = '0';
           this.textarea.style.top = '0';
           this.textarea.value = '';
           document.removeEventListener('click', resetTextarea);
           document.removeEventListener('contextmenu', resetTextarea);
           this.textarea.removeEventListener('blur', resetTextarea);
+          this.textarea.removeEventListener('keydown', resetTextarea);
+          this.textarea.removeEventListener('compositionstart', resetTextarea);
           if (this.boundResetTextarea === resetTextarea) this.boundResetTextarea = null;
         };
         this.boundResetTextarea = resetTextarea;
         document.addEventListener('click', resetTextarea, { once: true });
         document.addEventListener('contextmenu', resetTextarea, { once: true });
         this.textarea.addEventListener('blur', resetTextarea, { once: true });
+        this.textarea.addEventListener('keydown', resetTextarea, { once: true });
+        this.textarea.addEventListener('compositionstart', resetTextarea, { once: true });
       }, 10);
     };
     canvas.addEventListener('contextmenu', this.boundContextMenuHandler);
