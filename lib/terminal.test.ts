@@ -1826,6 +1826,37 @@ describe('Terminal Config', () => {
     }
   });
 
+  test('replacing options.theme repaints existing indexed text and resets omitted colors', async () => {
+    if (typeof document === 'undefined') return;
+    const term = await createIsolatedTerminal({ cols: 40, rows: 4 });
+    await term.open(document.createElement('div'));
+    try {
+      const wasm = term.wasmTerm!;
+      term.write('\x1b[31mR\x1b[38;2;1;2;3mT\x1b[0m');
+      const rgb = (x: number) => {
+        const cell = wasm.getLine(0)![x];
+        return [cell.fg_r, cell.fg_g, cell.fg_b];
+      };
+      const defaultRed = rgb(0);
+      const setTheme = spyOn(term.renderer!, 'setTheme');
+      const theme = { foreground: '#123456', background: '#654321', red: '#000000' };
+      term.options.theme = theme;
+      expect(setTheme).toHaveBeenCalledWith(theme);
+      expect(wasm.getColors().foreground).toMatchObject({ r: 18, g: 52, b: 86 });
+      expect(wasm.getColors().background).toMatchObject({ r: 101, g: 67, b: 33 });
+      expect(rgb(0)).toEqual([0, 0, 0]);
+      expect(rgb(1)).toEqual([1, 2, 3]);
+
+      term.options.theme = { green: '#abcdef' };
+      expect(wasm.getColors().foreground).toEqual({ r: 212, g: 212, b: 212 });
+      expect(wasm.getColors().background).toEqual({ r: 30, g: 30, b: 30 });
+      expect(rgb(0)).toEqual(defaultRed);
+      expect(rgb(1)).toEqual([1, 2, 3]);
+    } finally {
+      term.dispose();
+    }
+  });
+
   test('should pass palette colors to WASM terminal', async () => {
     if (typeof document === 'undefined') return;
 

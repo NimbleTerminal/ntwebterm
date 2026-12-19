@@ -321,11 +321,17 @@ export class Terminal implements ITerminalCore {
         }
         break;
 
-      case 'theme':
-        if (this.renderer) {
-          console.warn('ntwebterm: theme changes after open() are not yet fully supported');
-        }
+      case 'theme': {
+        // Ghostty updates render-state foreground and background as a pair.
+        // Supply both for partial themes so neither retains the old value.
+        const config = this.buildWasmConfig() ?? {};
+        config.fgColor ??= this.parseColorToHex(DEFAULT_THEME.foreground);
+        config.bgColor ??= this.parseColorToHex(DEFAULT_THEME.background);
+        this.wasmTerm?.setThemeColors(config);
+        // setTheme invalidates the renderer and schedules a frame.
+        this.renderer?.setTheme(this.options.theme ?? {});
         break;
+      }
 
       case 'clipboardRead':
         this.wasmTerm?.setClipboardReadHandler(this.options.clipboardRead ?? undefined);
