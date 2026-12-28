@@ -2907,6 +2907,23 @@ export class GhosttyTerminal {
     return this.tGetU8(TerminalData.MOUSE_TRACKING) !== 0;
   }
 
+  /**
+   * Whether the program asked for mouse events with Shift held (XTSHIFTESCAPE,
+   * `CSI > Ps s`): true or false once it has said, undefined until then. While
+   * it is not true, Shift takes the pointer back from mouse tracking for a
+   * local selection.
+   */
+  mouseShiftCapture(): boolean | undefined {
+    const p = this.exports.ghostty_wasm_alloc(1);
+    try {
+      const r = this.exports.ghostty_terminal_get(this.handle, TerminalData.MOUSE_SHIFT_CAPTURE, p);
+      if (r !== GhosttyResult.SUCCESS) return undefined;
+      return new DataView(this.memory.buffer).getUint8(p) !== 0;
+    } finally {
+      this.exports.ghostty_wasm_free(p, 1);
+    }
+  }
+
   // ==========================================================================
   // Extended API (scrollback, modes, etc.)
   // ==========================================================================

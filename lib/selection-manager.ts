@@ -495,8 +495,11 @@ export class SelectionManager {
     this.focus();
 
     // A program that tracks the mouse owns clicks and drags. Shift takes the
-    // pointer back for a local selection, as in xterm and Ghostty.
-    if (this.wasmTerm.hasMouseTracking() && !e.shiftKey) return;
+    // pointer back for a local selection, as in xterm and Ghostty, unless the
+    // program asked for Shift as well (XTSHIFTESCAPE).
+    if (this.wasmTerm.hasMouseTracking()) {
+      if (!e.shiftKey || this.wasmTerm.mouseShiftCapture() === true) return;
+    }
 
     const cell = this.pointerToCell(e.clientX, e.clientY);
     const ref = this.wasmTerm.gridRef(PointTag.SCREEN, cell.logicalCol, cell.absRow);

@@ -1323,6 +1323,51 @@ describe('InputHandler', () => {
     });
   });
 
+  describe('Shift and mouse tracking', () => {
+    function hoverWithShift(capturesShift: boolean | undefined): string[] {
+      const wasmTerm = ghostty.createTerminal(80, 24);
+      wasmTerm.setCellPixelSize(10, 20);
+      wasmTerm.write('\x1b[?1003h\x1b[?1006h');
+      const handler = new InputHandler(
+        ghostty,
+        container as any,
+        (data) => dataReceived.push(data),
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          hasMouseTracking: () => wasmTerm.hasMouseTracking(),
+          ...(capturesShift === undefined ? {} : { capturesShift: () => capturesShift }),
+          getCellDimensions: () => ({ width: 10, height: 20 }),
+          getCanvasOffset: () => ({ left: 0, top: 0 }),
+        },
+        () => wasmTerm
+      );
+      container.dispatchEvent(
+        new MouseEvent('mousemove', { clientX: 15, clientY: 25, buttons: 0, shiftKey: true })
+      );
+      container.dispatchEvent(
+        new MouseEvent('mousedown', { clientX: 15, clientY: 25, button: 0, shiftKey: true })
+      );
+      handler.dispose();
+      wasmTerm.free();
+      return dataReceived;
+    }
+
+    test('Shift keeps hover and presses from the program by default', () => {
+      expect(hoverWithShift(undefined)).toEqual([]);
+      expect(hoverWithShift(false)).toEqual([]);
+    });
+
+    test('Shift+hover and Shift+press are reported when the program captures Shift', () => {
+      // Shift adds 4: hover is 35 + 4, a left press is 0 + 4.
+      expect(hoverWithShift(true)).toEqual(['\x1b[<39;2;2M', '\x1b[<4;2;2M']);
+    });
+  });
+
   describe('Mouse reporting BiDi conversion', () => {
     test('pixelToCell reports the logical column through visualToLogicalCol', () => {
       const handler = new InputHandler(

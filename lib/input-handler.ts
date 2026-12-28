@@ -223,6 +223,11 @@ export interface InputHandlerKeyboardOptions {
 export interface MouseTrackingConfig {
   /** Check if any mouse tracking mode is enabled */
   hasMouseTracking: () => boolean;
+  /**
+   * Whether the program asked for mouse events with Shift held (XTSHIFTESCAPE).
+   * When absent or false, Shift bypasses mouse reporting.
+   */
+  capturesShift?: () => boolean;
   /** Get cell dimensions for pixel to cell conversion */
   getCellDimensions: () => { width: number; height: number };
   /** Get canvas/container offset for accurate position calculation */
@@ -1035,8 +1040,9 @@ export class InputHandler {
   private handleMouseDown(event: MouseEvent): void {
     if (this.isDisposed) return;
     if (!this.mouseConfig?.hasMouseTracking()) return;
-    // Shift bypasses mouse reporting so the user can select text locally.
-    if (event.shiftKey) return;
+    // Shift bypasses mouse reporting so the user can select text locally,
+    // unless the program asked for Shift as well.
+    if (event.shiftKey && !this.mouseConfig.capturesShift?.()) return;
 
     this.mouseButtonsPressed |= 1 << event.button;
     const button = InputHandler.DOM_BUTTONS[event.button] ?? MouseButton.UNKNOWN;
@@ -1067,7 +1073,9 @@ export class InputHandler {
     if (this.isDisposed) return;
     if (!this.mouseConfig?.hasMouseTracking()) return;
     // A Shift-drag is a local selection, unless it continues a reported drag.
-    if (event.shiftKey && this.mouseButtonsPressed === 0) return;
+    if (event.shiftKey && this.mouseButtonsPressed === 0 && !this.mouseConfig.capturesShift?.()) {
+      return;
+    }
 
     this.reportMouse(MouseAction.MOTION, this.heldButton(), event);
   }

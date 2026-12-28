@@ -157,3 +157,14 @@ describe('GhosttyTerminal.encodeMouse()', () => {
     expect(text(term.encodeMouse(report({ col: 79, row: 23 })))).toBe('');
   });
 });
+
+describe('GhosttyTerminal.mouseShiftCapture()', () => {
+  test('is undefined until the program says, then follows XTSHIFTESCAPE', async () => {
+    const term = await terminal('');
+    expect(term.mouseShiftCapture()).toBeUndefined();
+    term.write('\x1b[>1s');
+    expect(term.mouseShiftCapture()).toBe(true);
+    term.write('\x1b[>0s');
+    expect(term.mouseShiftCapture()).toBe(false);
+  });
+});

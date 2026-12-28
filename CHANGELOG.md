@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Honor XTSHIFTESCAPE (`CSI > Ps s`). A program that tracks the mouse can now ask for mouse events with Shift held: after `CSI > 1 s`, Shift+click, Shift+drag and Shift+hover are reported to the program instead of starting a local selection, as in Ghostty and xterm. Until the program asks, and again after `CSI > 0 s`, Shift selects text locally as before. `GhosttyTerminal.mouseShiftCapture()` returns the program's choice (`undefined` until it makes one), and `MouseTrackingConfig` gains an optional `capturesShift`.
+
 ### Changed
 
 - Update libghostty-vt from 1.0.2 to 1.1.0. See the [upstream release notes](https://github.com/ghostty-org/ghostty/blob/vt-1.1.0/dist/doxygen/pages/release-notes.md). What changes for a terminal in the browser:

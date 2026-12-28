@@ -255,6 +255,45 @@ describe('SelectionManager', () => {
       expect(sent).toEqual([]);
     });
 
+    test('Shift+drag belongs to the program once it asks for Shift (XTSHIFTESCAPE)', async () => {
+      const term = await open();
+      term.write('Hello World\x1b[?1002h\x1b[?1006h\x1b[>1s');
+      const sent: string[] = [];
+      term.onData((d) => sent.push(d));
+      const shift = { shiftKey: true };
+      mouse(term, 'mousedown', 0, 0, shift, 0.25);
+      // The input handler listens on the terminal element, which the helper's
+      // document-level move and release do not reach.
+      const renderer = (term as any).renderer;
+      const canvas = renderer.canvas as HTMLCanvasElement;
+      const cell = renderer.getMetrics() as { width: number; height: number };
+      const rect = canvas.getBoundingClientRect();
+      const at = { clientX: rect.left + 4.75 * cell.width, clientY: rect.top + 0.5 * cell.height };
+      const init = { bubbles: true, button: 0, shiftKey: true, ...at };
+      canvas.dispatchEvent(new MouseEvent('mousemove', init));
+      // Nothing is selected locally at any point of the drag.
+      expect(manager(term).hasSelection()).toBe(false);
+      canvas.dispatchEvent(new MouseEvent('mouseup', init));
+      mouse(term, 'mousemove', 4, 0, shift, 0.75);
+      mouse(term, 'mouseup', 4, 0, shift, 0.75);
+      expect(manager(term).hasSelection()).toBe(false);
+      // Shift adds 4 to the button; motion adds 32.
+      expect(sent).toEqual(['\x1b[<4;1;1M', '\x1b[<36;5;1M', '\x1b[<4;5;1m']);
+    });
+
+    test('Shift+drag selects locally again once the program gives Shift back', async () => {
+      const term = await open();
+      term.write('Hello World\x1b[?1002h\x1b[?1006h\x1b[>1s\x1b[>0s');
+      const sent: string[] = [];
+      term.onData((d) => sent.push(d));
+      const shift = { shiftKey: true };
+      mouse(term, 'mousedown', 0, 0, shift, 0.25);
+      mouse(term, 'mousemove', 4, 0, shift, 0.75);
+      mouse(term, 'mouseup', 4, 0, shift, 0.75);
+      expect(manager(term).getSelection()).toBe('Hello');
+      expect(sent).toEqual([]);
+    });
+
     test('a plain click selects nothing', async () => {
       const term = await open();
       term.write('Hello World');

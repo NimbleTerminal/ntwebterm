@@ -271,6 +271,11 @@ mapping, and the encoder receives a pixel position inside that cell so SGR-pixel
 Alt/Option 8 and Ctrl 16. Wheel reports buttons 64/65 vertically and 66/67
 horizontally.
 
+While a program tracks the mouse, holding Shift takes the pointer back for a
+local selection. A program that wants those events too asks with XTSHIFTESCAPE
+(`CSI > 1 s`); Shift+click and Shift+drag then go to the program until it sends
+`CSI > 0 s`. `GhosttyTerminal.mouseShiftCapture()` reads the program's choice.
+
 `GhosttyTerminal.encodeMouse(report)` exposes the encoder for custom input
 pipelines; `MouseEncoder` is the raw binding.
 
@@ -382,7 +387,7 @@ and `bun run gen:abi` picks the additions up:
 
 | Upstream addition                                                                                   | Use in ntwebterm                                                                                                                                             |
 | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` (XTSHIFTESCAPE)                                         | Not used yet; `TerminalData.MOUSE_SHIFT_CAPTURE` is in the bindings.                                                                                         |
+| `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` (XTSHIFTESCAPE)                                         | `GhosttyTerminal.mouseShiftCapture()`; the input handler and the selection manager give Shift+mouse to a program that asked for it.                          |
 | `GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2`                                                   | Not read directly. `ghostty_key_encoder_set_from_terminal`, which the input handler calls for every key, already copies the state into the encoder.          |
 | `GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`, `ghostty_key_event_set_win32`/`get_win32`, mode 9001 tracked | Not used. Upstream never turns win32-input-mode on from terminal state, and `set_from_terminal` resets it; an embedder would have to opt in after each sync. |
 

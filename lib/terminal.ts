@@ -700,6 +700,7 @@ export class Terminal implements ITerminalCore {
       // canvas + destroyed old renderer after a swap.
       const mouseConfig: MouseTrackingConfig = {
         hasMouseTracking: () => this.wasmTerm?.hasMouseTracking() ?? false,
+        capturesShift: () => this.wasmTerm?.mouseShiftCapture() === true,
         getCellDimensions: () => {
           if (!this.renderer) return { width: 0, height: 0 };
           const m = this.renderer.getMetrics();
