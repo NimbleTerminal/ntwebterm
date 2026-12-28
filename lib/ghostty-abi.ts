@@ -440,6 +440,7 @@ export enum GhosttyKeyEncoderOption {
   KITTY_FLAGS = 6,
   MACOS_OPTION_AS_ALT = 7,
   BACKARROW_KEY_MODE = 8,
+  WIN32_INPUT = 9,
 }
 
 /** Mirrors the C enum GhosttyKittyGraphicsData (GHOSTTY_KITTY_GRAPHICS_DATA_*), i32. */
@@ -1148,6 +1149,8 @@ export enum GhosttyTerminalData {
   CLIPBOARD_WRITE_MAX_BYTES = 40,
   MOUSE_SHAPE = 41,
   MEMORY_USAGE = 42,
+  MOUSE_SHIFT_CAPTURE = 43,
+  MODIFY_OTHER_KEYS_STATE_2 = 44,
 }
 
 /** Mirrors the C enum GhosttyTerminalOption (GHOSTTY_TERMINAL_OPT_*), i32. */
@@ -1491,6 +1494,14 @@ export const GhosttyGridRefLayout = {
   align: 4,
   offset: { node: 0, x: 4, y: 6 },
   fieldSize: { node: 4, x: 2, y: 2 },
+} as const;
+
+/** Layout of the C struct GhosttyKeyEventWin32 on wasm32: 8 bytes, 2-byte aligned. */
+export const GhosttyKeyEventWin32Layout = {
+  size: 8,
+  align: 2,
+  offset: { virtual_key: 0, scan_code: 2, extended: 4, has_unicode_char: 5, unicode_char: 6 },
+  fieldSize: { virtual_key: 2, scan_code: 2, extended: 1, has_unicode_char: 1, unicode_char: 2 },
 } as const;
 
 /** Layout of the C struct GhosttyKittyGraphicsPlacementRenderInfo on wasm32: 48 bytes, 4-byte aligned. */

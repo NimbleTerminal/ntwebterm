@@ -293,6 +293,13 @@ describe('SelectionManager', () => {
       expect(manager(term).getSelection()).toBe('foo bar:baz qux');
     });
 
+    test('triple click keeps the indentation of the line', async () => {
+      const term = await open();
+      term.write('    indented  x\r\n');
+      clicks(term, 6, 0, 3);
+      expect(manager(term).getSelection()).toBe('    indented  x');
+    });
+
     test('double-click drag extends word by word', async () => {
       const term = await open();
       term.write('alpha beta gamma delta');

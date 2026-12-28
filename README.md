@@ -357,8 +357,8 @@ descendants, and clear everything for a `clear` report with an empty id. Both RI
 and `term.reset()` emit that full clear. The host must also apply the protocol's
 process-exit lifetime rules; the browser terminal cannot detect PTY process exits.
 
-The Ghostty submodule is pinned to **libghostty-vt 1.0.2** (tag `vt-1.0.2`,
-`573c4a21e02311ae87844af26b6a7a179f82858e`, November 24, 2026).
+The Ghostty submodule is pinned to **libghostty-vt 1.1.0** (tag `vt-1.1.0`,
+`58deb5fb92503433c9da25047f9e7932b0ef1a2c`, December 10, 2026).
 CI uses Zig **0.17.0**, the minimum version for this release. To select a
 compiler explicitly, run `ZIG=/absolute/path/to/zig bun run build`.
 
@@ -367,13 +367,24 @@ compiler explicitly, run `ZIG=/absolute/path/to/zig bun run build`.
 The terminal reports which libghostty-vt it runs on, so bug reports can say so:
 
 ```typescript
-term.ghosttyVersion; // "1.0.2" (ghostty_version())
+term.ghosttyVersion; // "1.1.0" (ghostty_version())
 term.ghosttyBuildInfo; // ghostty_build_info(): { version, major, minor, patch, pre, build,
 //   optimize: 'release_small', simd: false, features: { kittyGraphics: true, renderState: true, ... } }
 ```
 
 Both are also available on `Ghostty` (`ghostty.version`, `ghostty.buildInfo`) before any
 terminal is created. The version comes from the loaded WASM binary.
+
+### Upstream libghostty-vt 1.1.0 sync
+
+`vt-1.1.0` only adds to the frozen C ABI, so the existing bindings are unchanged
+and `bun run gen:abi` picks the additions up:
+
+| Upstream addition                                                                                   | Use in ntwebterm                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` (XTSHIFTESCAPE)                                         | Not used yet; `TerminalData.MOUSE_SHIFT_CAPTURE` is in the bindings.                                                                                         |
+| `GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2`                                                   | Not read directly. `ghostty_key_encoder_set_from_terminal`, which the input handler calls for every key, already copies the state into the encoder.          |
+| `GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`, `ghostty_key_event_set_win32`/`get_win32`, mode 9001 tracked | Not used. Upstream never turns win32-input-mode on from terminal state, and `set_from_terminal` resets it; an embedder would have to opt in after each sync. |
 
 ### Upstream libghostty-vt 1.0.0 sync
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Update libghostty-vt from 1.0.2 to 1.1.0. See the [upstream release notes](https://github.com/ghostty-org/ghostty/blob/vt-1.1.0/dist/doxygen/pages/release-notes.md). What changes for a terminal in the browser:
+  - A triple click selects the whole line, leading and trailing whitespace included, so copied indentation is kept. Before, the line was trimmed.
+  - `formatSelection()` with `emit: 'html'` links an OSC 8 hyperlink only if its URI starts with `http://`, `https://`, `mailto:` or `file://`. Other links keep their text and point at `#`. Before, a program could print a `javascript:` link that ran script when clicked in the HTML output.
+  - Resizing, insert and delete lines, and scrolling no longer crash or hang when the screen holds many graphemes or hyperlinks.
+  - XTQMODKEYS queries and several device status reports (printer, user-defined keys, keyboard, locator, macro space, memory checksum, data integrity, sessions) are answered instead of ignored, so programs that wait for a reply no longer time out.
+  - Chunked Kitty graphics transmissions are held to the image storage limit as each chunk arrives, not only at the last one.
+  - Shell prompts redraw correctly in more cases: resizing clears every row of a wrapped command line (`redraw=last`), erase display no longer pushes the screen into the scrollback while a command runs, and a prompt at column 0 ends the soft wrap of the row above.
+- `ghostty-vt.wasm` grows from 1.03 MiB to 1.09 MiB.
+- Upstream's new win32-input-mode key encoding is not turned on. `KeyEncoderOption.WIN32_INPUT` exists in the bindings, but the input handler configures the encoder from the terminal on every key, which resets it.
+
 ## 0.6.3 (2026-12-17)
 
 Mouse movement and dragging take less work, especially in applications that redraw continuously. Links stay clickable while other rows update. Canvas2D fixes visible seams at fractional display scales and stray pixels around Arabic and Devanagari text.
