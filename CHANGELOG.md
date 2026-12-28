@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Testing
+
+- CI now also tests on macOS, after the Linux jobs pass: the test suite, and the repaint comparison for Canvas2D, WebGL2 and WebGPU. Before, CI compared Canvas2D only. The `MACOS_RUNNER` repository or organization variable names the runner; without it the job uses GitHub's `macos-latest`.
+- A new `gpu` workflow, started by hand, runs the WebGL2 and WebGPU comparisons on a runner you name. See the [renderer testing guide](docs/renderer-testing.md#gpu-runs).
+
 ## 0.7.0 (2026-12-28)
 
 libghostty-vt moves to 1.1.0, which fixes crashes and hangs on resize, answers more status queries, keeps indentation on a triple click, and stops `javascript:` links in HTML output. Programs that track the mouse can now ask for mouse events with Shift held.

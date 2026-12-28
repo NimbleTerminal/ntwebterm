@@ -1,0 +1,77 @@
+name: gpu
+# The WebGL2 and WebGPU repaint comparisons need a GPU. ci.yml runs them on
+# its macOS runner. This runs them, by hand, on a runner you name: it is how
+# to find out whether another kind of runner has a GPU. The comparison fails
+# if the renderer cannot start, so the job's result is the answer.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner label (nomac, macos-latest, ...). Empty: the MACOS_RUNNER variable, else macos-latest'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    name: GPU repaints (${{ inputs.runner || vars.MACOS_RUNNER || 'macos-latest' }})
+    runs-on: ${{ inputs.runner || vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    env:
+      # Playwright's own Chromium in the new headless mode, which can use a
+      # GPU. The headless shell cannot.
+      CHROME_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: 0.17.0
+
+      - name: Build WASM
+        run: ./scripts/build-wasm.sh
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium
+        run: bunx playwright install chromium
+
+      # What the machine says it has, so a failure below can be read against
+      # it. Displays only: the hardware report would print serial numbers.
+      - name: What graphics the machine reports
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          system_profiler SPDisplaysDataType
+
+      - name: Compare incremental and full WebGL2 repaints
+        run: bun run test:repaint
+        env:
+          REPAINT_BACKEND: webgl
+
+      # Runs even if WebGL2 failed, so one run answers for both.
+      - name: Compare incremental and full WebGPU repaints
+        if: ${{ !cancelled() }}
+        run: bun run test:repaint
+        env:
+          REPAINT_BACKEND: webgpu
+
+      - name: Upload repaint failure images and replay trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repaint-failure-gpu
+          path: .vite/repaint/
+          if-no-files-found: ignore
+          retention-days: 7

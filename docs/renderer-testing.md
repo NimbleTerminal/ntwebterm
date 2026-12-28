@@ -22,6 +22,7 @@ needs system libraries. The [repaint runner](../bench/repaint-check.mjs)
 starts and stops its own local Vite server. It needs no shell session or PTY.
 The [CI test job](../.github/workflows/ci.yml) runs the Bun suite and the
 Canvas2D comparison in headless Chromium on pull requests and pushes to main.
+A macOS job then repeats both and adds the GPU backends; see [GPU runs](#gpu-runs).
 
 ## What the comparison checks
 
@@ -79,6 +80,18 @@ test and unsuitable for frame-time measurements.
 CHROME_CHANNEL=chrome REPAINT_BACKEND=webgl bun run test:repaint
 CHROME_CHANNEL=chrome REPAINT_BACKEND=webgpu bun run test:repaint
 ```
+
+CI runs all three backends on macOS. The
+[`test (macOS on …)` job](../.github/workflows/ci.yml) starts after every
+Linux job has passed. It repeats the Bun suite and the Canvas2D comparison,
+then runs the WebGL2 and WebGPU comparisons with Playwright's Chromium
+(`CHROME_CHANNEL=chromium`). Its runner is the one named by the
+`MACOS_RUNNER` repository or organization variable, or GitHub's
+`macos-latest` when that is unset.
+
+The [`gpu` workflow](../.github/workflows/gpu.yml) runs only the two GPU
+comparisons. Start it by hand and name a runner, to learn whether that kind
+of runner has a usable GPU.
 
 ## Work-count tests
 
