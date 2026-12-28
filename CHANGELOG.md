@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-28)
+
+libghostty-vt moves to 1.1.0, which fixes crashes and hangs on resize, answers more status queries, keeps indentation on a triple click, and stops `javascript:` links in HTML output. Programs that track the mouse can now ask for mouse events with Shift held.
 
 ### Added
 
