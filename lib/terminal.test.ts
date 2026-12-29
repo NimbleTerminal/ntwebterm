@@ -1702,6 +1702,37 @@ describe('BiDi link hit-testing (visualColToLogical)', () => {
   });
 });
 
+test('IME follows the cursor in canvas layout pixels, including after a context menu', async () => {
+  const term = await createIsolatedTerminal({ cols: 80, rows: 24 });
+  await term.open(document.createElement('div'));
+  try {
+    const canvas = term.renderer!.canvas;
+    const input = term.textarea!;
+    Object.defineProperties(canvas, { offsetLeft: { value: 7 }, offsetTop: { value: 4 } });
+    const check = (col: number, row: number) => {
+      const { width, height } = term.renderer!.getMetrics();
+      expect(input.style.getPropertyValue('--ime-offset')).toBe(
+        `translate(${7 + col * width}px, ${4 + row * height}px)`
+      );
+      expect(input.style.lineHeight).toBe(`${height}px`);
+    };
+    term.write('\x1b[9;33H');
+    (term as any).renderFrame();
+    check(32, 8);
+    canvas.dispatchEvent(new MouseEvent('contextmenu', { clientX: 120, clientY: 40 }));
+    expect(input.style.position).toBe('fixed');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    term.write('\x1b[12;11H');
+    (term as any).renderFrame();
+    input.dispatchEvent(new Event('compositionstart'));
+    expect(input.style.position).toBe('absolute');
+    expect(input.style.transform).toBe('var(--ime-offset)');
+    check(10, 11);
+  } finally {
+    term.dispose();
+  }
+});
+
 describe('BiDi mouse reporting in scrollback', () => {
   let term: Terminal;
   let container: HTMLElement;
