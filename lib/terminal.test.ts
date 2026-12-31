@@ -1857,6 +1857,47 @@ describe('Terminal Config', () => {
     }
   });
 
+  test('theme changes during async open() or GPU fallback swap reach both WASM and the new renderer', async () => {
+    if (typeof document === 'undefined') return;
+    const { installStubWebGL2 } = await import('./test-helpers-webgl');
+    const { uninstall } = installStubWebGL2();
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    const term = await createIsolatedTerminal({
+      cols: 20,
+      rows: 4,
+      renderer: 'webgl',
+      theme: { foreground: '#111111', background: '#222222' },
+    });
+    try {
+      const host = document.createElement('div');
+      const openPromise = term.open(host);
+      // Mutate theme while open() awaits pickRenderer
+      term.options.theme = { foreground: '#334455', background: '#667788' };
+      await openPromise;
+      expect(term.renderer!.backend).toBe('webgl');
+      expect(term.wasmTerm!.getColors().foreground).toEqual({ r: 0x33, g: 0x44, b: 0x55 });
+      expect(term.wasmTerm!.getColors().background).toEqual({ r: 0x66, g: 0x77, b: 0x88 });
+      expect((term.renderer as any).theme.background).toBe('#667788');
+
+      // Trigger WebGL context loss -> async fallback swap to canvas2d, and mutate theme mid-swap
+      term.renderer!.canvas.dispatchEvent(new Event('webglcontextlost'));
+      term.options.theme = { foreground: '#fedcba', background: '#123456', red: '#abcdef' };
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(term.renderer!.backend).toBe('canvas2d');
+      expect(term.wasmTerm!.getColors().foreground).toEqual({ r: 0xfe, g: 0xdc, b: 0xba });
+      expect(term.wasmTerm!.getColors().background).toEqual({ r: 0x12, g: 0x34, b: 0x56 });
+      expect((term.renderer as any).theme.foreground).toBe('#fedcba');
+      expect((term.renderer as any).theme.background).toBe('#123456');
+      expect((term.renderer as any).theme.red).toBe('#abcdef');
+    } finally {
+      console.warn = originalWarn;
+      term.dispose();
+      uninstall();
+    }
+  });
+
   test('should pass palette colors to WASM terminal', async () => {
     if (typeof document === 'undefined') return;
 
