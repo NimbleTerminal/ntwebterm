@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (2026-12-31)
+
+WebGL2 and WebGPU now support translucent backgrounds when `allowTransparency` is enabled, and assigning `term.options.theme` updates open terminals immediately (with mode 2031 notifications). Pointer coordinates stay accurate under ancestor CSS scaling, and IME candidate windows and preedit text now anchor to the terminal cursor.
 
 ### Changed
 
