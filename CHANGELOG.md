@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- `term.open(container)` now focuses `term.textarea` (`document.activeElement === term.textarea`) rather than marking `container` `contenteditable` with `role="textbox"` / `aria-*`; `container` defaults to `tabindex="-1"` and forwards programmatic or pointer focus to `term.textarea`.
+
+### Fixed
+
+- Honor `allowTransparency: true` for translucent theme backgrounds (`#RGBA`, `#RRGGBBAA`, `rgba()`) on WebGL2 and WebGPU, matching Canvas2D. Default-background cells show the page behind the terminal while explicit cell backgrounds and glyphs stay opaque; opaque backgrounds and `allowTransparency: false` keep the single-pass fast path (including on WebGPU when `getImageFrame()` has no direct placements). WebGL2, WebGPU, and WASM color defaults now share one CSS color parser covering `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, and `rgba()` so OSC 10/11 and `CSI ? 996 n` color-scheme queries report the underlying RGB channels ([#1](https://github.com/NimbleTerminal/ntwebterm/pull/1), @L-jasmine).
+- Assigning `term.options.theme` after `open()` now updates default colors and the 16-color ANSI palette immediately instead of logging a warning and waiting for new output, and notifies programs subscribed to mode 2031 (`CSI ? 997 ; Ps n`) when `theme` or `colorScheme` changes. Partial themes reset omitted entries to defaults while preserving screen text, explicit TrueColor cells, and program-set OSC 4 palette overrides (and OSC 10/11 query state) ([#2](https://github.com/NimbleTerminal/ntwebterm/pull/2), @L-jasmine).
+- Convert pointer coordinates into canvas layout pixels so mouse reports, text selection, link hover and click, and scrollbar dragging hit the right cells under ancestor CSS scaling such as `transform: scale(...)` ([#3](https://github.com/NimbleTerminal/ntwebterm/pull/3), @L-jasmine).
+- Keep input focus on the hidden textarea (`preventScroll: true`), move it to the visual cursor column (including on BiDi-reordered RTL rows), and display uncommitted IME preedit text inline at the cursor (soft-wrapping across the right edge inside the canvas) so IME candidate windows and preedit open in place instead of the pane corner without scrolling clipped terminals on click, returning to the cursor after dismissing the context menu ([#4](https://github.com/NimbleTerminal/ntwebterm/pull/4), @L-jasmine).
+
 ### Testing
 
 - CI now also tests on macOS, after the Linux jobs pass: the test suite, and the repaint comparison for Canvas2D, WebGL2 and WebGPU. Before, CI compared Canvas2D only. The `MACOS_RUNNER` repository or organization variable names the runner; without it the job uses GitHub's `macos-latest`.

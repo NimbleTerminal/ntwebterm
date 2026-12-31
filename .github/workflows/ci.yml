@@ -84,6 +84,9 @@ jobs:
       - name: Install Chromium headless shell
         run: bunx playwright install --with-deps --only-shell chromium
 
+      - name: Run browser integration checks
+        run: bun run test:browser
+
       - name: Compare incremental and full Canvas2D repaints
         run: bun run test:repaint
 
@@ -135,6 +138,9 @@ jobs:
       # headless mode can use the GPU.
       - name: Install Chromium
         run: bunx playwright install chromium
+
+      - name: Run browser integration checks
+        run: bun run test:browser
 
       - name: Compare incremental and full Canvas2D repaints
         run: bun run test:repaint
