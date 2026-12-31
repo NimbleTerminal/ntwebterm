@@ -1758,6 +1758,188 @@ test('IME follows the cursor in canvas layout pixels, including after a context 
   }
 });
 
+test('stock focus and canvas clicks keep focus on textarea with preventScroll and clean up composition', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const term = await createIsolatedTerminal({ cols: 80, rows: 24 });
+  await term.open(host);
+  try {
+    const canvas = term.renderer!.canvas;
+    const input = term.textarea!;
+    const cellHeight = `${term.renderer!.getMetrics().height}px`;
+    expect(document.activeElement).toBe(input);
+    expect(input.style.height).toBe(cellHeight);
+
+    canvas.dispatchEvent(new MouseEvent('contextmenu', { clientX: 40, clientY: 20 }));
+    expect(input.style.height).toBe('1px');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    document.dispatchEvent(new MouseEvent('click'));
+    expect(input.style.height).toBe(cellHeight);
+
+    const focusCalls: Array<FocusOptions | undefined> = [];
+    const origFocus = input.focus.bind(input);
+    input.focus = (opts?: FocusOptions) => {
+      focusCalls.push(opts);
+      origFocus(opts);
+    };
+
+    term.blur();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(document.activeElement).not.toBe(input);
+
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 5, clientY: 5 })
+    );
+    canvas.dispatchEvent(
+      new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 5, clientY: 5 })
+    );
+    expect(document.activeElement).toBe(input);
+    expect(focusCalls.length).toBeGreaterThan(0);
+    for (const opts of focusCalls) {
+      expect(opts).toEqual({ preventScroll: true });
+    }
+
+    const compView = host.querySelector('[data-ime-composition="true"]') as HTMLDivElement;
+    const compSpacer = compView.querySelector('[data-ime-spacer="true"]') as HTMLSpanElement;
+    expect(compView).toBeTruthy();
+    expect(compSpacer).toBeTruthy();
+    expect(compView.style.display).toBe('none');
+
+    const compEvent = (type: string, data: string) => {
+      const ev = new Event(type, { bubbles: true });
+      Object.defineProperty(ev, 'data', { value: data });
+      return ev;
+    };
+
+    term.write('\x1b[4;7H');
+    (term as any).renderFrame();
+    const { width, height } = term.renderer!.getMetrics();
+    input.value = '你好';
+    input.dispatchEvent(compEvent('compositionstart', ''));
+    input.dispatchEvent(compEvent('compositionupdate', 'ni'));
+    expect(compView.style.display).toBe('block');
+    expect(compView.textContent).toBe('ni');
+    expect(compView.style.width).toBe(`${80 * width}px`);
+    expect(compSpacer.style.display).toBe('inline-block');
+    expect(compSpacer.style.width).toBe(`${6 * width}px`);
+    expect(compView.style.transform).toBe(`translate(0px, ${3 * height}px)`);
+
+    input.dispatchEvent(compEvent('compositionend', '你好'));
+    expect(input.value).toBe('');
+    expect(compView.style.display).toBe('none');
+    expect(compView.textContent).toBe('');
+
+    // Right-edge + bottom-row preedit: breakable spacer at col 79 + clamps inside canvas
+    term.write('\x1b[24;80H');
+    (term as any).renderFrame();
+    let mockHeight = 2 * height;
+    Object.defineProperty(compView, 'offsetHeight', { configurable: true, get: () => mockHeight });
+    input.dispatchEvent(compEvent('compositionupdate', '你好世界'));
+    expect(compView.style.width).toBe(`${80 * width}px`);
+    expect(compSpacer.style.display).toBe('inline-block');
+    expect(compSpacer.style.width).toBe(`${79 * width}px`);
+    expect(compView.style.transform).toBe(`translate(0px, ${22 * height}px)`);
+    mockHeight = 0;
+    input.dispatchEvent(compEvent('compositionend', '你好世界'));
+
+    // RTL row: logical col 1 ('ש' in 'aשלוb') renders at visual col 3
+    term.write('\x1b[1;1Haשלוb\x1b[1;2H');
+    (term as any).renderFrame();
+    expect(input.style.getPropertyValue('--ime-offset')).toBe(`translate(${3 * width}px, 0px)`);
+    input.dispatchEvent(compEvent('compositionupdate', 'א'));
+    expect(compView.style.transform).toBe('translate(0px, 0px)');
+    expect(compSpacer.style.width).toBe(`${3 * width}px`);
+    input.dispatchEvent(compEvent('compositionend', 'א'));
+
+    // Host mousedown calling term.focus() recovers focus after browser default mousedown focus
+    const externalButton = document.createElement('button');
+    document.body.appendChild(externalButton);
+    try {
+      term.focus();
+      externalButton.focus(); // simulates browser default mousedown focus transfer + focusout
+      expect(document.activeElement).toBe(externalButton);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(document.activeElement).toBe(input);
+
+      // Explicit term.blur() still cancels the pending 0ms refocus timer
+      term.focus();
+      term.blur();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(document.activeElement).not.toBe(input);
+
+      // Container is not contenteditable, uses tabindex="-1", and forwards focus to textarea
+      expect(host.hasAttribute('contenteditable')).toBe(false);
+      expect(host.getAttribute('tabindex')).toBe('-1');
+      expect(input.getAttribute('tabindex')).toBe('0');
+      const reports: string[] = [];
+      const sub = term.onData((d) => reports.push(d));
+      term.write('\x1b[?1004h');
+      reports.length = 0; // drop initial state report
+
+      externalButton.focus();
+      reports.length = 0;
+      host.focus();
+      expect(document.activeElement).toBe(input);
+      expect(reports).toEqual(['\x1b[I']);
+
+      // Programmatic host.focus() while textarea ALREADY has focus (e.g. wrapper.onclick = () => host.focus())
+      // still forwards focus back to textarea without emitting spurious focus reports
+      reports.length = 0;
+      host.focus();
+      expect(document.activeElement).toBe(input);
+      expect(reports).toEqual([]);
+
+      // Pointer press on container (padding or native scrollbar) leaves default action enabled
+      // and bounces focus back to textarea even when textarea was already focused
+      const containerDown = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      host.dispatchEvent(containerDown);
+      expect(containerDown.defaultPrevented).toBe(false);
+      host.focus();
+      expect(document.activeElement).toBe(input);
+      document.dispatchEvent(new MouseEvent('mouseup'));
+
+      // Shift+Tab keydown from textarea onto a host-provided tabindex="0" container is not trapped
+      host.setAttribute('tabindex', '0');
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true })
+      );
+      host.focus();
+      expect(document.activeElement).toBe(host);
+      input.focus({ preventScroll: true });
+      sub.dispose();
+      term.write('\x1b[?1004l');
+
+      // Low-contrast / translucent-tint theme backgrounds fall back to a readable preedit chip
+      const compText = compView.querySelector('[data-ime-text="true"]') as HTMLSpanElement;
+      const origWarn = console.warn;
+      console.warn = () => {};
+      try {
+        term.options.theme = { background: '#ffffff', foreground: '#eeeeee' };
+        input.dispatchEvent(compEvent('compositionupdate', 'ni'));
+        expect(compText.style.color).toBe('rgb(238, 238, 238)');
+        expect(compText.style.backgroundColor).toBe('rgb(30, 30, 30)');
+
+        term.options.theme = { background: '#000000', foreground: '#111111' };
+        input.dispatchEvent(compEvent('compositionupdate', 'ni'));
+        expect(compText.style.color).toBe('rgb(17, 17, 17)');
+        expect(compText.style.backgroundColor).toBe('rgb(255, 255, 255)');
+        input.dispatchEvent(compEvent('compositionend', 'ni'));
+      } finally {
+        console.warn = origWarn;
+      }
+    } finally {
+      externalButton.remove();
+    }
+  } finally {
+    term.dispose();
+    host.remove();
+  }
+});
+
 describe('BiDi mouse reporting in scrollback', () => {
   let term: Terminal;
   let container: HTMLElement;

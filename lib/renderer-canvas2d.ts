@@ -359,6 +359,7 @@ export class CanvasRenderer implements Renderer {
    * Resize canvas to fit terminal dimensions
    */
   public resize(cols: number, rows: number): void {
+    this.lastVisualCursorX = undefined;
     this.blinkingRows.clear();
     this.rowHyperlinks.clear();
     const cssWidth = cols * this.metrics.width;
@@ -395,6 +396,11 @@ export class CanvasRenderer implements Renderer {
   // forced a full paint on the first call; once the top-level frame-skip
   // gate exists, an honest "nothing has changed yet" answer would
   // (incorrectly) skip frame 1.
+  private lastVisualCursorX?: number;
+  public getVisualCursorX(): number | undefined {
+    return this.lastVisualCursorX;
+  }
+
   private invalidateNext = true;
 
   public invalidate(): void {
@@ -662,6 +668,7 @@ export class CanvasRenderer implements Renderer {
           // This row is from visible screen (lower part of viewport)
           const screenRow = viewportY > 0 ? y - Math.floor(viewportY) : y;
           line = getScreenLine(screenRow);
+          if (screenRow === cursor.y && ownBand) cursorLine = line;
         }
       } else {
         line = sparse ? buffer.getLine(y) : getScreenLine(y);
@@ -715,6 +722,22 @@ export class CanvasRenderer implements Renderer {
     ) {
       cursorLine ??= viewport ? getScreenLine(cursor.y) : buffer.getLine(cursor.y);
       this.renderCursor(cursor.x, cursor.y, cursorLine);
+    }
+
+    if (!this.bidiMapper) {
+      this.lastVisualCursorX = cursor.x;
+    } else if (
+      cursorLine ||
+      this.lastVisualCursorX === undefined ||
+      cursor.x !== this.lastCursorPosition.x ||
+      cursor.y !== this.lastCursorPosition.y
+    ) {
+      const line = cursorLine ?? (viewport ? getScreenLine(cursor.y) : buffer.getLine(cursor.y));
+      const map = line ? this.bidiMapper.getMap(line) : null;
+      this.lastVisualCursorX =
+        map && !map.isIdentity && cursor.x < map.logicalToVisual.length
+          ? map.logicalToVisual[cursor.x]!
+          : cursor.x;
     }
 
     // Update last cursor position

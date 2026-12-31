@@ -109,6 +109,12 @@ export interface Renderer {
    */
   setBidiMapper?(mapper: RowBidiMapper): void;
 
+  /**
+   * Visual cursor column from the most recent render(), accounting for BiDi
+   * row reordering without an extra post-render row decode.
+   */
+  getVisualCursorX?(): number | undefined;
+
   setHoveredHyperlinkId(id: number): void;
   setHoveredLinkRange(range: LinkRange | null): void;
 

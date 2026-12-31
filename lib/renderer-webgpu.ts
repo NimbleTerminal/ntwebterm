@@ -970,7 +970,13 @@ export class WebGPURenderer implements Renderer {
     return { ...this.metrics };
   }
 
+  private lastVisualCursorX?: number;
+  getVisualCursorX(): number | undefined {
+    return this.lastVisualCursorX;
+  }
+
   resize(cols: number, rows: number): void {
+    this.lastVisualCursorX = undefined;
     this.cols = cols;
     this.rows = rows;
     const cssW = cols * this.metrics.width;
@@ -1107,9 +1113,11 @@ export class WebGPURenderer implements Renderer {
     if (this.imageFrame)
       this.kittyTextures.retain(new Set(this.imageFrame.placements.map((p) => p.imageId)));
     const { usedKittyImageIds } = this.encodeCells(buffer, viewportY, sb);
+    const vx = visualCursorX(buffer, cursor, this.bidiMapper);
+    this.lastVisualCursorX = vx;
     this.uploadGridUBO(viewportY, {
       ...cursor,
-      x: visualCursorX(buffer, cursor, this.bidiMapper),
+      x: vx,
     });
 
     // Update kitty atlas for any virtual-placement images used this frame, and

@@ -929,6 +929,12 @@ export class InputHandler {
    * Cleanup text nodes in container after composition
    */
   private cleanupCompositionTextNodes(): void {
+    if (
+      this.inputElement instanceof HTMLTextAreaElement ||
+      this.inputElement instanceof HTMLInputElement
+    ) {
+      this.inputElement.value = '';
+    }
     // Cleanup text nodes in container (fix for duplicate text display)
     // When the container is contenteditable, the browser might insert text nodes
     // upon composition end. We need to remove them to prevent duplicate display.

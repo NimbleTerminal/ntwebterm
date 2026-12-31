@@ -273,7 +273,7 @@ export class SelectionManager {
   }
 
   focus(): void {
-    this.renderer.canvas.parentElement?.focus();
+    this.textarea.focus({ preventScroll: true });
   }
 
   /**
@@ -645,7 +645,7 @@ export class SelectionManager {
       } else {
         this.textarea.value = '';
       }
-      this.textarea.focus();
+      this.textarea.focus({ preventScroll: true });
 
       this.contextMenuTimeoutId = setTimeout(() => {
         this.contextMenuTimeoutId = null;
@@ -654,7 +654,7 @@ export class SelectionManager {
           this.textarea.style.zIndex = '';
           this.textarea.style.position = 'absolute';
           this.textarea.style.transform = 'var(--ime-offset)';
-          this.textarea.style.height = '1lh';
+          this.textarea.style.height = this.textarea.style.lineHeight || '1px';
           this.textarea.style.left = '0';
           this.textarea.style.top = '0';
           this.textarea.value = '';

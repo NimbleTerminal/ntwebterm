@@ -100,6 +100,16 @@ websocket.onmessage = (e) => term.write(e.data);
 
 For a comprehensive client <-> server example, refer to the [PTY demo source](./demo/index.html).
 
+### Container layout
+
+`term.open(container)` mounts the terminal canvas, a hidden input `<textarea>`,
+the scrollbar overlay, and an inline IME preedit overlay inside `container`
+(setting `position: relative` on `container` when unset). Size the terminal to
+fit `container` (for example with `FitAddon`) or place `container` inside a
+scrollable wrapper (`overflow: auto`); avoid clipping an oversized terminal grid
+inside `overflow: hidden`, as browsers scroll clipped ancestors when text or
+IME input targets an off-pane cursor row.
+
 ### Fonts and display scaling
 
 The default size is 15 CSS pixels. The default family is

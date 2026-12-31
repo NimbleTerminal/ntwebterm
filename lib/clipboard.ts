@@ -46,6 +46,7 @@ function copyWithExecCommand(text: string, textarea?: HTMLTextAreaElement): void
   const previouslyFocused = document.activeElement as HTMLElement | null;
   const temporary = !textarea;
   const area = textarea ?? document.createElement('textarea');
+  const savedCssText = temporary ? '' : area.style.cssText;
   try {
     area.value = text;
     area.style.position = 'fixed';
@@ -55,14 +56,19 @@ function copyWithExecCommand(text: string, textarea?: HTMLTextAreaElement): void
     area.style.height = '1px';
     area.style.opacity = '0';
     if (temporary) document.body.appendChild(area);
-    area.focus();
+    area.focus({ preventScroll: true });
     area.select();
     area.setSelectionRange(0, text.length);
     if (!document.execCommand('copy')) console.warn('execCommand copy failed');
   } catch (err) {
     console.warn('execCommand copy threw:', err);
   } finally {
-    if (temporary) area.remove();
-    previouslyFocused?.focus();
+    if (temporary) {
+      area.remove();
+    } else {
+      area.style.cssText = savedCssText;
+      area.value = '';
+    }
+    previouslyFocused?.focus({ preventScroll: true });
   }
 }

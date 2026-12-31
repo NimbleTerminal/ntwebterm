@@ -20,6 +20,7 @@ import { RowBidiMapper } from './bidi';
 import { BufferNamespace } from './buffer';
 import { canvasGeometry, canvasPoint } from './canvas-coordinates';
 import { writeTextToClipboard } from './clipboard';
+import { CompositionView } from './composition-view';
 import { EventEmitter } from './event-emitter';
 import type { Ghostty, GhosttyCell, GhosttyTerminal, GhosttyTerminalConfig } from './ghostty';
 import { getGhostty } from './index';
@@ -230,11 +231,10 @@ export class Terminal implements ITerminalCore {
   private lastCursorY: number = 0; // Track cursor Y position for onCursorMove
   private lastCursorStyle?: 'block' | 'underline' | 'bar'; // Follow DECSCUSR from the application
   private altWheelRemainder: number = 0; // Fractional wheel accumulator for alternate screen
-  private readonly handleParentBeforeInput = (e: Event): void => {
-    if (e.target === this.element) {
-      e.preventDefault();
-    }
-  };
+  private focusTimeoutId?: ReturnType<typeof setTimeout>;
+  private shiftTabTimer?: ReturnType<typeof setTimeout>;
+  private shiftTabFromTextarea = false;
+  private compositionView?: CompositionView;
 
   // Scrollbar interaction state
   private isDraggingScrollbar: boolean = false;
@@ -566,6 +566,12 @@ export class Terminal implements ITerminalCore {
    *
    * Synchronous validation (already-open / disposed / missing parent) runs
    * before the first await and still throws synchronously.
+   *
+   * Container layout contract: `open(parent)` owns `parent`'s children (canvas,
+   * hidden input textarea, scrollbar overlay, and IME preedit overlay) and
+   * positions them relative to `parent`. Size the terminal to fit `parent`
+   * (e.g. with `FitAddon`) or scroll an outer `overflow: auto` wrapper rather
+   * than clipping an oversized grid inside `overflow: hidden`.
    */
   public async open(parent?: HTMLElement): Promise<void> {
     if (this.isOpen || this.isOpening) {
@@ -585,21 +591,11 @@ export class Terminal implements ITerminalCore {
     try {
       await loadFontFaces(this.options.fontFaces);
       if (this.isDisposed) throw new Error('Terminal has been disposed');
-      // Make parent focusable if it isn't already
+      // Keep parent programmatically/click-focusable (forwarding to this.textarea)
+      // without adding a second Tab stop or a competing contenteditable host.
       if (!parent.hasAttribute('tabindex')) {
-        parent.setAttribute('tabindex', '0');
+        parent.setAttribute('tabindex', '-1');
       }
-
-      // Mark as contenteditable so browser extensions (Vimium, etc.) recognize
-      // this as an input element and don't intercept keyboard events.
-      parent.setAttribute('contenteditable', 'true');
-      // Prevent actual content editing - we handle input ourselves
-      parent.addEventListener('beforeinput', this.handleParentBeforeInput);
-
-      // Add accessibility attributes for screen readers and extensions
-      parent.setAttribute('role', 'textbox');
-      parent.setAttribute('aria-label', 'Terminal input');
-      parent.setAttribute('aria-multiline', 'true');
 
       // Create WASM terminal with current dimensions and config
       const initialTheme = this.options.theme;
@@ -626,7 +622,7 @@ export class Terminal implements ITerminalCore {
       this.textarea.style.left = '0';
       this.textarea.style.top = '0';
       this.textarea.style.width = '1px';
-      this.textarea.style.height = '1lh';
+      this.textarea.style.height = '1px';
       this.textarea.style.pointerEvents = 'none';
       this.textarea.style.transform = 'var(--ime-offset)';
       this.textarea.style.padding = '0';
@@ -638,6 +634,8 @@ export class Terminal implements ITerminalCore {
       this.textarea.style.whiteSpace = 'nowrap';
       this.textarea.style.resize = 'none';
       parent.appendChild(this.textarea);
+
+      this.compositionView = new CompositionView(parent);
 
       // Focus textarea on interaction - preventDefault before focus
       this.attachCanvasFocusListeners(this.canvas, this.textarea);
@@ -812,6 +810,10 @@ export class Terminal implements ITerminalCore {
       // Focus reporting (mode 1004); focusin/focusout bubble from the textarea.
       parent.addEventListener('focusin', this.handleFocusIn);
       parent.addEventListener('focusout', this.handleFocusOut);
+      parent.addEventListener('keydown', this.handleShiftTabKeyDown, { capture: true });
+      parent.addEventListener('compositionstart', this.handleCompositionEvent);
+      parent.addEventListener('compositionupdate', this.handleCompositionEvent);
+      parent.addEventListener('compositionend', this.handleCompositionEnd);
 
       // Setup document-level mouseup for scrollbar drag (so drag works even outside canvas)
       document.addEventListener('mouseup', this.handleMouseUp);
@@ -1263,6 +1265,7 @@ export class Terminal implements ITerminalCore {
     this.focusEventsOn = false; // reset turns mode 1004 off
 
     this.selectionManager?.clearSelection();
+    this.hideCompositionView();
     this.linkDetector?.invalidateCache();
     this.handleMouseLeave();
 
@@ -1292,13 +1295,19 @@ export class Terminal implements ITerminalCore {
    */
   focus(): void {
     if (this.isOpen && this.element) {
-      // Focus immediately for immediate keyboard/wheel event handling
-      this.element.focus();
+      const target = this.textarea ?? this.element;
+      // Focus the hidden textarea so IME candidate windows anchor to the cursor
+      // and preventScroll avoids jumping scrolled containers to the cursor row.
+      target.focus({ preventScroll: true });
 
       // Also schedule a delayed focus as backup to ensure it sticks
       // (some browsers may need this if DOM isn't fully settled)
-      setTimeout(() => {
-        this.element?.focus();
+      if (this.focusTimeoutId !== undefined) clearTimeout(this.focusTimeoutId);
+      this.focusTimeoutId = setTimeout(() => {
+        this.focusTimeoutId = undefined;
+        if (!this.isDisposed && this.isOpen) {
+          (this.textarea ?? this.element)?.focus({ preventScroll: true });
+        }
       }, 0);
     }
   }
@@ -1307,8 +1316,14 @@ export class Terminal implements ITerminalCore {
    * Blur terminal (remove focus)
    */
   blur(): void {
-    if (this.isOpen && this.element) {
-      this.element.blur();
+    if (this.focusTimeoutId !== undefined) {
+      clearTimeout(this.focusTimeoutId);
+      this.focusTimeoutId = undefined;
+    }
+    if (this.isOpen) {
+      this.hideCompositionView();
+      this.textarea?.blur();
+      this.element?.blur();
     }
   }
 
@@ -1836,15 +1851,59 @@ export class Terminal implements ITerminalCore {
     if (!this.textarea || !this.canvas || !this.renderer || !this.wasmTerm) return;
     const cursor = this.wasmTerm.getLogicalCursor();
     const { width, height } = this.renderer.getMetrics();
-    const col = Math.min(this.cols - 1, cursor.x);
+    const visualX = this.renderer.getVisualCursorX?.() ?? cursor.x;
+    const col = Math.min(this.cols - 1, visualX);
     const row = Math.min(this.rows - 1, cursor.y + Math.floor(this.viewportY));
-    const x = this.canvas.offsetLeft + col * width;
-    const y = this.canvas.offsetTop + row * height;
+    const canvasLeft = this.canvas.offsetLeft;
+    const canvasTop = this.canvas.offsetTop;
+    const x = canvasLeft + col * width;
+    const y = canvasTop + row * height;
     const style = this.textarea.style;
     const offset = `translate(${x}px, ${y}px)`;
+    const cellH = `${height}px`;
     if (style.getPropertyValue('--ime-offset') !== offset)
       style.setProperty('--ime-offset', offset);
-    if (style.lineHeight !== `${height}px`) style.lineHeight = `${height}px`;
+    if (style.lineHeight !== cellH) style.lineHeight = cellH;
+    if (style.position !== 'fixed' && style.height !== cellH) style.height = cellH;
+    this.compositionView?.syncPosition({
+      canvasLeft,
+      canvasTop,
+      cols: this.cols,
+      rows: this.rows,
+      col,
+      row,
+      cellW: width,
+      cellH: height,
+    });
+  }
+
+  private readonly handleCompositionEvent = (e: CompositionEvent): void => {
+    this.updateCompositionView(e.data);
+  };
+
+  private readonly handleCompositionEnd = (): void => {
+    this.hideCompositionView();
+  };
+
+  private updateCompositionView(data: string): void {
+    if (!this.compositionView || this.options.disableStdin || !data) {
+      this.hideCompositionView();
+      return;
+    }
+    const defaultFg = this.parseColorToHex(DEFAULT_THEME.foreground)!;
+    const defaultBg = this.parseColorToHex(DEFAULT_THEME.background)!;
+    this.compositionView.update(data, {
+      fontFamily: this.options.fontFamily,
+      fontSize: this.options.fontSize,
+      fgRgb: this.parseColorToHex(this.options.theme?.foreground) ?? defaultFg,
+      bgRgb: this.parseColorToHex(this.options.theme?.background) ?? defaultBg,
+      defaultBgRgb: defaultBg,
+    });
+    this.syncImePosition();
+  }
+
+  private hideCompositionView(): void {
+    this.compositionView?.hide();
   }
 
   private renderTick = (): void => {
@@ -1913,12 +1972,12 @@ export class Terminal implements ITerminalCore {
     // Desktop: mousedown
     canvas.addEventListener('mousedown', (ev) => {
       ev.preventDefault();
-      textarea.focus();
+      textarea.focus({ preventScroll: true });
     });
     // Mobile: touchend with preventDefault to suppress iOS caret
     canvas.addEventListener('touchend', (ev) => {
       ev.preventDefault();
-      textarea.focus();
+      textarea.focus({ preventScroll: true });
     });
   }
 
@@ -1951,6 +2010,11 @@ export class Terminal implements ITerminalCore {
    * Clean up components (called on dispose or error)
    */
   private cleanupComponents(): void {
+    if (this.focusTimeoutId !== undefined) clearTimeout(this.focusTimeoutId);
+    this.focusTimeoutId = undefined;
+    if (this.shiftTabTimer !== undefined) clearTimeout(this.shiftTabTimer);
+    this.shiftTabTimer = undefined;
+    this.shiftTabFromTextarea = false;
     if (this.imageAnimationTimer !== undefined) clearTimeout(this.imageAnimationTimer);
     this.imageAnimationTimer = undefined;
     if (this.syncOutputTimer !== undefined) clearTimeout(this.syncOutputTimer);
@@ -1989,15 +2053,16 @@ export class Terminal implements ITerminalCore {
       this.canvas = undefined;
     }
 
-    // Remove textarea from DOM
+    // Remove textarea and IME composition overlay from DOM
     if (this.textarea && this.textarea.parentNode) {
       this.textarea.parentNode.removeChild(this.textarea);
       this.textarea = undefined;
     }
+    this.compositionView?.dispose();
+    this.compositionView = undefined;
 
     // Remove event listeners
     if (this.element) {
-      this.element.removeEventListener('beforeinput', this.handleParentBeforeInput);
       this.element.removeEventListener('wheel', this.handleWheel, { capture: true });
       this.element.removeEventListener('mousedown', this.handleMouseDown, { capture: true });
       this.element.removeEventListener('mousemove', this.handleMouseMove);
@@ -2005,12 +2070,10 @@ export class Terminal implements ITerminalCore {
       this.element.removeEventListener('click', this.handleClick);
       this.element.removeEventListener('focusin', this.handleFocusIn);
       this.element.removeEventListener('focusout', this.handleFocusOut);
-
-      // Remove contenteditable and accessibility attributes added in open()
-      this.element.removeAttribute('contenteditable');
-      this.element.removeAttribute('role');
-      this.element.removeAttribute('aria-label');
-      this.element.removeAttribute('aria-multiline');
+      this.element.removeEventListener('keydown', this.handleShiftTabKeyDown, { capture: true });
+      this.element.removeEventListener('compositionstart', this.handleCompositionEvent);
+      this.element.removeEventListener('compositionupdate', this.handleCompositionEvent);
+      this.element.removeEventListener('compositionend', this.handleCompositionEnd);
     }
 
     // Remove document-level listeners. Idempotent — removeEventListener is a
@@ -2290,6 +2353,9 @@ export class Terminal implements ITerminalCore {
   private reportFocus(gained: boolean, event: FocusEvent): void {
     const other = event.relatedTarget;
     if (other instanceof Node && this.element?.contains(other)) return;
+    if (!gained) {
+      this.hideCompositionView();
+    }
     this.sendFocusReport(gained);
   }
 
@@ -2315,7 +2381,31 @@ export class Terminal implements ITerminalCore {
     this.sendFocusReport(active !== null && (this.element?.contains(active) ?? false));
   }
 
-  private handleFocusIn = (e: FocusEvent): void => this.reportFocus(true, e);
+  private readonly handleShiftTabKeyDown = (e: KeyboardEvent): void => {
+    if (e.target === this.textarea && e.key === 'Tab' && e.shiftKey) {
+      this.shiftTabFromTextarea = true;
+      if (this.shiftTabTimer !== undefined) clearTimeout(this.shiftTabTimer);
+      this.shiftTabTimer = setTimeout(() => {
+        this.shiftTabTimer = undefined;
+        this.shiftTabFromTextarea = false;
+      }, 0);
+    }
+  };
+
+  private handleFocusIn = (e: FocusEvent): void => {
+    this.reportFocus(true, e);
+    if (e.target === this.element && this.textarea) {
+      if (this.shiftTabFromTextarea && e.relatedTarget === this.textarea) {
+        this.shiftTabFromTextarea = false;
+        if (this.shiftTabTimer !== undefined) {
+          clearTimeout(this.shiftTabTimer);
+          this.shiftTabTimer = undefined;
+        }
+        return;
+      }
+      this.textarea.focus({ preventScroll: true });
+    }
+  };
   private handleFocusOut = (e: FocusEvent): void => this.reportFocus(false, e);
 
   private handleMouseLeave = (): void => {
@@ -2504,6 +2594,7 @@ export class Terminal implements ITerminalCore {
    * Handle mouse down for scrollbar interaction
    */
   private handleMouseDown = (e: MouseEvent): void => {
+    if (e.target === this.element) return;
     if (!this.canvas || !this.renderer || !this.wasmTerm) return;
 
     const scrollbackLength = this.wasmTerm.getScrollbackLength();
