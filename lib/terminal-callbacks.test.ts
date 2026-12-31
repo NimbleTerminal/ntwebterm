@@ -225,4 +225,31 @@ describe('CSI ? 996 n color scheme reports', () => {
     term.write('\x1b[?996n');
     expect(replies.join('')).toBe('\x1b[?997;1n');
   });
+
+  test('mode 2031 emits unsolicited CSI ? 997 n on live theme and colorScheme updates', async () => {
+    const term = await open({ theme: { background: '#101010' } });
+    const replies: string[] = [];
+    term.onData((data) => replies.push(data));
+
+    // Mode 2031 off: no unsolicited report
+    term.options.theme = { background: '#fafafa' };
+    expect(replies).toEqual([]);
+
+    // Enable mode 2031: live theme and colorScheme changes report
+    term.write('\x1b[?2031h');
+    expect(replies).toEqual([]);
+    term.options.theme = { background: '#1e1e1e' };
+    term.options.theme = { background: '#ffffff' };
+    term.options.colorScheme = 'dark';
+    expect(replies).toEqual(['\x1b[?997;1n', '\x1b[?997;2n', '\x1b[?997;1n']);
+
+    // Disable stdin or mode 2031: silent again
+    replies.length = 0;
+    term.options.disableStdin = true;
+    term.options.colorScheme = 'light';
+    term.options.disableStdin = false;
+    term.write('\x1b[?2031l');
+    term.options.theme = { background: '#101010' };
+    expect(replies).toEqual([]);
+  });
 });

@@ -322,16 +322,16 @@ export class Terminal implements ITerminalCore {
         break;
 
       case 'theme': {
-        // Ghostty updates render-state foreground and background as a pair.
-        // Supply both for partial themes so neither retains the old value.
-        const config = this.buildWasmConfig() ?? {};
-        config.fgColor ??= this.parseColorToHex(DEFAULT_THEME.foreground);
-        config.bgColor ??= this.parseColorToHex(DEFAULT_THEME.background);
-        this.wasmTerm?.setThemeColors(config);
+        this.syncThemeToWasm();
         // setTheme invalidates the renderer and schedules a frame.
         this.renderer?.setTheme(this.options.theme ?? {});
+        this.reportColorSchemeIfEnabled();
         break;
       }
+
+      case 'colorScheme':
+        this.reportColorSchemeIfEnabled();
+        break;
 
       case 'clipboardRead':
         this.wasmTerm?.setClipboardReadHandler(this.options.clipboardRead ?? undefined);
@@ -357,6 +357,15 @@ export class Terminal implements ITerminalCore {
         this.resize(this.options.cols, this.options.rows);
         break;
     }
+  }
+
+  private syncThemeToWasm(): void {
+    // Ghostty updates render-state foreground and background as a pair.
+    // Supply both for partial themes so neither retains the old value.
+    const config = this.buildWasmConfig() ?? {};
+    config.fgColor ??= this.parseColorToHex(DEFAULT_THEME.foreground);
+    config.bgColor ??= this.parseColorToHex(DEFAULT_THEME.background);
+    this.wasmTerm?.setThemeColors(config);
   }
 
   /**
@@ -514,6 +523,13 @@ export class Terminal implements ITerminalCore {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 127.5 ? 'light' : 'dark';
   }
 
+  /** Notify programs subscribed to mode 2031 when theme or colorScheme changes. */
+  private reportColorSchemeIfEnabled(): void {
+    if (!this.wasmTerm || this.options.disableStdin) return;
+    if (!this.wasmTerm.getMode(2031, false)) return;
+    this.dataEmitter.fire(this.resolveColorScheme() === 'dark' ? '\x1b[?997;1n' : '\x1b[?997;2n');
+  }
+
   private onRenderHoldChanged(held: boolean): void {
     if (!held) {
       if (this.syncOutputTimer !== undefined) clearTimeout(this.syncOutputTimer);
@@ -585,6 +601,7 @@ export class Terminal implements ITerminalCore {
       parent.setAttribute('aria-multiline', 'true');
 
       // Create WASM terminal with current dimensions and config
+      const initialTheme = this.options.theme;
       const config = this.buildWasmConfig();
       this.wasmTerm = this.ghostty!.createTerminal(this.cols, this.rows, config);
       this.wireWasmCallbacks();
@@ -648,6 +665,10 @@ export class Terminal implements ITerminalCore {
         throw new Error('Terminal has been disposed');
       }
       this.renderer = renderer;
+      if (this.options.theme !== initialTheme) {
+        this.syncThemeToWasm();
+        this.renderer.setTheme(this.options.theme ?? {});
+      }
 
       // Wire up renderer-dependent components (selection, links, listeners).
       // _finishOpen() sets `this.isOpen = true` once all wiring is complete.
@@ -879,6 +900,10 @@ export class Terminal implements ITerminalCore {
             return;
           }
           this.renderer = newRenderer;
+          // Re-apply mutable options in case they changed while pickRenderer awaited.
+          this.renderer.setTheme(this.options.theme ?? {});
+          this.renderer.setCursorStyle(this.options.cursorStyle);
+          this.renderer.setCursorBlink(this.options.cursorBlink);
 
           this.renderer.resize(this.cols, this.rows);
           this.renderer.setOnRequestRender(() => this.requestRender());

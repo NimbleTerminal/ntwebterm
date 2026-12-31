@@ -1496,6 +1496,9 @@ export class GhosttyTerminal {
 
   /** Replace theme defaults without resetting the running terminal. */
   setThemeColors(config: GhosttyTerminalConfig): void {
+    if (this.freed) return;
+    if (this.deferWhileWriting(() => this.setThemeColors(config))) return;
+    this.lastLine = undefined;
     // Seed partial themes from the built-in palette, not the previous theme.
     this.exports.ghostty_terminal_set(this.handle, TerminalOption.COLOR_PALETTE, 0);
     if (config.cursorColor === undefined) {
