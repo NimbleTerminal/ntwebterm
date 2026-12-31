@@ -1262,7 +1262,9 @@ export class WebGPURenderer implements Renderer {
         pass.draw(6);
       }
     };
-    if (this.imageFrame || clear.a < 1) {
+    // The split pass skips default cell backgrounds and blends glyph coverage
+    // over the clear color. Keep the opaque single-pass fast path otherwise.
+    if (clear.a < 1 || (this.imageFrame && directPlacements.length > 0)) {
       drawImages(0);
       drawText(this.backgroundPipeline);
       drawImages(1);

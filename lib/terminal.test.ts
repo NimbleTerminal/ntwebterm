@@ -1876,6 +1876,30 @@ describe('Terminal Config', () => {
       term.dispose();
     }
   });
+
+  test('alpha theme colors (#RGBA, #RRGGBBAA, rgba) preserve RGB for OSC 10/11 and CSI ? 996 n', async () => {
+    if (typeof document === 'undefined') return;
+    const term = await createIsolatedTerminal({
+      cols: 40,
+      rows: 4,
+      allowTransparency: true,
+      theme: { background: ' #ffffff80 ', foreground: '#abc8' },
+    });
+    await term.open(document.createElement('div'));
+    try {
+      const replies: string[] = [];
+      term.onData((d) => replies.push(d));
+      term.write('\x1b]10;?\x07\x1b]11;?\x07\x1b[?996n');
+      expect(replies.join('')).toBe(
+        '\x1b]10;rgb:aaaa/bbbb/cccc\x07\x1b]11;rgb:ffff/ffff/ffff\x07\x1b[?997;2n'
+      );
+      expect((term as any).parseColorToHex('rgba(0, 0, 0, 0.5)')).toBe(0);
+      expect((term as any).parseColorToHex('#123z')).toBeUndefined();
+      expect((term as any).parseColorToHex('#123456zz')).toBeUndefined();
+    } finally {
+      term.dispose();
+    }
+  });
 });
 
 describe('Terminal Modes', () => {

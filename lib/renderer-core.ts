@@ -93,31 +93,102 @@ export const DEFAULT_THEME: Required<ITheme> = {
 
 const warnedUnparseableColors = new Set<string>();
 
+export interface ParsedCssColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+function parseAlphaComponent(raw?: string): number | undefined {
+  if (raw === undefined) return 1;
+  if (raw.endsWith('%')) {
+    const pct = Number.parseFloat(raw.slice(0, -1));
+    return Number.isNaN(pct) ? undefined : Math.min(1, Math.max(0, pct / 100));
+  }
+  const num = Number.parseFloat(raw);
+  return Number.isNaN(num) ? undefined : Math.min(1, Math.max(0, num));
+}
+
 /**
- * Parse a six-digit hex color string ('#rrggbb') to a [r, g, b] tuple.
+ * Parse a CSS color string (#RGB, #RGBA, #RRGGBB, #RRGGBBAA, rgb(), rgba())
+ * into 0..255 RGB channels and 0..1 alpha, or undefined if unrecognized.
+ */
+export function parseCssColor(color?: string): ParsedCssColor | undefined {
+  const trimmed = color?.trim();
+  if (!trimmed) return undefined;
+
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (/^[0-9a-f]{3,4}$/i.test(hex)) {
+      return {
+        r: Number.parseInt(hex[0]! + hex[0]!, 16),
+        g: Number.parseInt(hex[1]! + hex[1]!, 16),
+        b: Number.parseInt(hex[2]! + hex[2]!, 16),
+        a: hex.length === 4 ? Number.parseInt(hex[3]! + hex[3]!, 16) / 255 : 1,
+      };
+    }
+    if (/^[0-9a-f]{6}$/i.test(hex) || /^[0-9a-f]{8}$/i.test(hex)) {
+      return {
+        r: Number.parseInt(hex.slice(0, 2), 16),
+        g: Number.parseInt(hex.slice(2, 4), 16),
+        b: Number.parseInt(hex.slice(4, 6), 16),
+        a: hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1,
+      };
+    }
+    return undefined;
+  }
+
+  const m =
+    /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+)%?))?\s*\)$/i.exec(
+      trimmed
+    ) ??
+    /^rgba?\(\s*(\d+)\s+(\d+)\s+(\d+)(?:\s*\/\s*([+-]?(?:\d+\.?\d*|\.\d+)%?))?\s*\)$/i.exec(
+      trimmed
+    );
+  if (!m) return undefined;
+
+  const a = parseAlphaComponent(m[4]);
+  if (a === undefined) return undefined;
+  return {
+    r: Math.min(255, Number.parseInt(m[1]!, 10)),
+    g: Math.min(255, Number.parseInt(m[2]!, 10)),
+    b: Math.min(255, Number.parseInt(m[3]!, 10)),
+    a,
+  };
+}
+
+/**
+ * Parse a CSS theme color string to a [r, g, b] tuple.
  * On unparseable input logs a one-time warning and returns [0, 0, 0].
  */
 export function parseHexColor(hex: string): [number, number, number] {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex.trim());
-  if (!m) {
+  const parsed = parseCssColor(hex);
+  if (!parsed) {
     if (!warnedUnparseableColors.has(hex)) {
       warnedUnparseableColors.add(hex);
       console.warn('[ntwebterm] unparseable theme color, falling back to black:', hex);
     }
     return [0, 0, 0];
   }
-  return [Number.parseInt(m[1]!, 16), Number.parseInt(m[2]!, 16), Number.parseInt(m[3]!, 16)];
+  return [parsed.r, parsed.g, parsed.b];
 }
 
 /** GPU swap chains composite premultiplied colors. Keep palette RGB opaque
  * for explicit backgrounds, inverse text and block cursors. */
 export function backgroundClearColor(hex: string, allowTransparency: boolean) {
-  const [r, g, b] = parseHexColor(hex);
-  const alpha =
-    allowTransparency && /^#[\da-f]{8}$/i.test(hex.trim())
-      ? Number.parseInt(hex.trim().slice(-2), 16) / 255
-      : 1;
-  return { r: (r / 255) * alpha, g: (g / 255) * alpha, b: (b / 255) * alpha, a: alpha };
+  const parsed = parseCssColor(hex);
+  if (!parsed) {
+    parseHexColor(hex);
+    return { r: 0, g: 0, b: 0, a: 1 };
+  }
+  const alpha = allowTransparency ? parsed.a : 1;
+  return {
+    r: (parsed.r / 255) * alpha,
+    g: (parsed.g / 255) * alpha,
+    b: (parsed.b / 255) * alpha,
+    a: alpha,
+  };
 }
 
 // ---------------------------------------------------------------------------
