@@ -18,6 +18,8 @@ import {
   isColorGlyph,
   kittyImageToRGBA,
   measureFont,
+  parseCssColor,
+  parseHexColor,
   premultiplyAlpha,
   visualCursorX,
 } from './renderer-core';
@@ -36,6 +38,195 @@ describe('GPU background clear color', () => {
     expect(backgroundClearColor('#ffffff00', true)).toEqual({ r: 0, g: 0, b: 0, a: 0 });
     expect(backgroundClearColor('#ffffff00', false)).toEqual({ r: 1, g: 1, b: 1, a: 1 });
     expect(backgroundClearColor('#ffffff', true)).toEqual({ r: 1, g: 1, b: 1, a: 1 });
+  });
+
+  test('supports short hex (#RGB, #RGBA) and functional rgb()/rgba() across GPU parsers', () => {
+    expect(parseHexColor('#f80')).toEqual([255, 136, 0]);
+    expect(parseHexColor('#f808')).toEqual([255, 136, 0]);
+    expect(parseHexColor('rgba(18, 52, 86, 0.5)')).toEqual([18, 52, 86]);
+    expect(backgroundClearColor('#0008', true)).toEqual({ r: 0, g: 0, b: 0, a: 136 / 255 });
+    expect(backgroundClearColor('#f008', true)).toEqual({
+      r: 136 / 255,
+      g: 0,
+      b: 0,
+      a: 136 / 255,
+    });
+    expect(backgroundClearColor('rgba(255, 0, 0, 0.5)', true)).toEqual({
+      r: 0.5,
+      g: 0,
+      b: 0,
+      a: 0.5,
+    });
+    expect(backgroundClearColor('rgb(255 0 0 / 50%)', false)).toEqual({
+      r: 1,
+      g: 0,
+      b: 0,
+      a: 1,
+    });
+    expect(parseCssColor('#123z')).toBeUndefined();
+    expect(parseCssColor('#123456zz')).toBeUndefined();
+  });
+
+  test('WebGPURenderer keeps single-pass textPipeline for empty or virtual-only image frames', async () => {
+    const { WebGPURenderer } = await import('./renderer-webgpu');
+    const g = globalThis as Record<string, unknown>;
+    const saved = {
+      GPUBufferUsage: g.GPUBufferUsage,
+      GPUShaderStage: g.GPUShaderStage,
+      GPUTextureUsage: g.GPUTextureUsage,
+      gpu: (navigator as unknown as Record<string, unknown>).gpu,
+    };
+    g.GPUBufferUsage = { UNIFORM: 0x40, COPY_DST: 0x08, STORAGE: 0x80 };
+    g.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+    g.GPUTextureUsage = { TEXTURE_BINDING: 0x04, COPY_DST: 0x02 };
+    (navigator as unknown as Record<string, unknown>).gpu = {
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+    };
+    const pipelinesUsed: Array<{ label?: string; textPass?: number }> = [];
+    const pass = {
+      setPipeline: (p: { label?: string; textPass?: number }) => pipelinesUsed.push(p),
+      setBindGroup: () => {},
+      draw: () => {},
+      end: () => {},
+    };
+    const stubDevice = {
+      createBuffer: (d?: { label?: string }) => ({ destroy: () => {}, label: d?.label }),
+      createTexture: (d?: { label?: string }) => ({
+        createView: () => ({}),
+        destroy: () => {},
+        label: d?.label,
+      }),
+      createSampler: (d?: { label?: string }) => ({ label: d?.label }),
+      createBindGroupLayout: (d?: { label?: string }) => ({ label: d?.label }),
+      createPipelineLayout: (d?: { label?: string }) => ({ label: d?.label }),
+      createShaderModule: (d?: { label?: string }) => ({ label: d?.label }),
+      createRenderPipeline: (d?: {
+        label?: string;
+        fragment?: { constants?: { textPass?: number } };
+      }) => ({
+        label: d?.label,
+        textPass: d?.fragment?.constants?.textPass,
+      }),
+      createBindGroup: (d?: { label?: string }) => ({ label: d?.label }),
+      createCommandEncoder: () => ({
+        beginRenderPass: () => pass,
+        finish: () => ({}),
+      }),
+      queue: { writeBuffer: () => {}, writeTexture: () => {}, submit: () => {} },
+      lost: new Promise(() => {}),
+      destroy: () => {},
+    } as unknown as GPUDevice;
+
+    const makeCanvas = () => {
+      const c = document.createElement('canvas');
+      const origGetContext = c.getContext.bind(c);
+      c.getContext = ((type: string, opts?: unknown) => {
+        if (type === 'webgpu') {
+          return {
+            configure: () => {},
+            getCurrentTexture: () => ({ createView: () => ({}) }),
+          };
+        }
+        return origGetContext(type as '2d', opts as CanvasRenderingContext2DSettings);
+      }) as typeof c.getContext;
+      return c;
+    };
+
+    try {
+      const opaque = await WebGPURenderer.create(makeCanvas(), stubDevice, {
+        theme: { background: '#1e1e1e' },
+      });
+      opaque.resize(2, 1);
+      const makeBuf = (placements: Array<Record<string, unknown>>) => ({
+        getLine: () => [makeCell({ codepoint: 0x41 }), makeCell({ codepoint: 0x42 })],
+        getViewport: () => [makeCell({ codepoint: 0x41 }), makeCell({ codepoint: 0x42 })],
+        getCursor: () => ({ x: 0, y: 0, visible: true }),
+        getDimensions: () => ({ cols: 2, rows: 1 }),
+        isRowDirty: () => true,
+        clearDirty: () => {},
+        getImageFrame: () => ({
+          revision: 1,
+          placements,
+          pixels: () => ({
+            width: 16,
+            height: 16,
+            format: KittyImageFormat.RGBA,
+            data: new Uint8Array(16 * 16 * 4),
+          }),
+        }),
+      });
+
+      // Empty imageFrame (normal text-only terminal): single-pass textPass=0
+      pipelinesUsed.length = 0;
+      opaque.render(makeBuf([]) as unknown as IRenderable, 0);
+      expect(pipelinesUsed.map((p) => p.textPass)).toEqual([0]);
+
+      // Virtual-only Kitty placement: still single-pass textPass=0
+      pipelinesUsed.length = 0;
+      opaque.invalidate();
+      opaque.render(
+        makeBuf([
+          {
+            imageId: 1,
+            pixelWidth: 16,
+            pixelHeight: 16,
+            gridCols: 1,
+            gridRows: 1,
+            viewportCol: 0,
+            viewportRow: 0,
+            viewportVisible: true,
+            sourceX: 0,
+            sourceY: 0,
+            sourceWidth: 16,
+            sourceHeight: 16,
+            isVirtual: true,
+          },
+        ]) as unknown as IRenderable,
+        0
+      );
+      expect(pipelinesUsed.map((p) => p.textPass)).toEqual([0]);
+
+      // Direct Kitty placement on opaque terminal: split pass (1, 2, kitty, 3)
+      pipelinesUsed.length = 0;
+      opaque.invalidate();
+      opaque.render(
+        makeBuf([
+          {
+            imageId: 2,
+            pixelWidth: 16,
+            pixelHeight: 16,
+            gridCols: 1,
+            gridRows: 1,
+            viewportCol: 0,
+            viewportRow: 0,
+            viewportVisible: true,
+            sourceX: 0,
+            sourceY: 0,
+            sourceWidth: 16,
+            sourceHeight: 16,
+            isVirtual: false,
+            layer: 2,
+          },
+        ]) as unknown as IRenderable,
+        0
+      );
+      expect(pipelinesUsed.map((p) => p.textPass ?? p.label)).toEqual([1, 2, 'kittyPipeline', 3]);
+
+      // Translucent background with empty imageFrame: split pass (1, 2, 3)
+      const translucent = await WebGPURenderer.create(makeCanvas(), stubDevice, {
+        allowTransparency: true,
+        theme: { background: '#1e1e1e80' },
+      });
+      translucent.resize(2, 1);
+      pipelinesUsed.length = 0;
+      translucent.render(makeBuf([]) as unknown as IRenderable, 0);
+      expect(pipelinesUsed.map((p) => p.textPass)).toEqual([1, 2, 3]);
+    } finally {
+      g.GPUBufferUsage = saved.GPUBufferUsage;
+      g.GPUShaderStage = saved.GPUShaderStage;
+      g.GPUTextureUsage = saved.GPUTextureUsage;
+      (navigator as unknown as Record<string, unknown>).gpu = saved.gpu;
+    }
   });
 });
 

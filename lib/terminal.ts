@@ -38,7 +38,7 @@ import { LinkDetector } from './link-detector';
 import { OSC8LinkProvider } from './providers/osc8-link-provider';
 import { UrlRegexProvider } from './providers/url-regex-provider';
 import { CanvasRenderer } from './renderer-canvas2d';
-import { DEFAULT_THEME } from './renderer-core';
+import { DEFAULT_THEME, parseCssColor } from './renderer-core';
 import { pickRenderer } from './renderer-factory';
 import type { Renderer } from './renderer-types';
 import type { WebGL2Renderer } from './renderer-webgl';
@@ -413,29 +413,8 @@ export class Terminal implements ITerminalCore {
    * is distinguished from "unset".
    */
   private parseColorToHex(color?: string): number | undefined {
-    if (!color) return undefined;
-
-    // Handle hex colors (#RGB, #RRGGBB)
-    if (color.startsWith('#')) {
-      let hex = color.slice(1);
-      if (hex.length === 3) {
-        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-      }
-      if (!/^[0-9a-fA-F]{6}$/.test(hex)) return undefined;
-      const value = Number.parseInt(hex, 16);
-      return Number.isNaN(value) ? undefined : value;
-    }
-
-    // Handle rgb(r, g, b) format
-    const match = color.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-    if (match) {
-      const r = Number.parseInt(match[1], 10);
-      const g = Number.parseInt(match[2], 10);
-      const b = Number.parseInt(match[3], 10);
-      return (r << 16) | (g << 8) | b;
-    }
-
-    return undefined;
+    const parsed = parseCssColor(color);
+    return parsed ? (parsed.r << 16) | (parsed.g << 8) | parsed.b : undefined;
   }
 
   /**
