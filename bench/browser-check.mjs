@@ -24,7 +24,7 @@ try {
     channel: process.env.CHROME_CHANNEL,
     headless: true,
     ignoreDefaultArgs: ['--hide-scrollbars'],
-    args: ['--disable-features=OverlayScrollbar'],
+    args: ['--disable-features=OverlayScrollbar,FluentScrollbar,FluentOverlayScrollbar'],
   });
 
   const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
@@ -34,7 +34,11 @@ try {
   await page.route('**/demo/browser-check.html', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><body style="margin:0">
+      body: `<!doctype html><style>
+        #host::-webkit-scrollbar { width: 16px; }
+        #host::-webkit-scrollbar-track { background: #e0e0e0; }
+        #host::-webkit-scrollbar-thumb { background: #666666; }
+      </style><body style="margin:0">
         <button id="before-btn">Before</button>
         <div id="wrapper"><div id="host" style="position:relative"></div></div>
         <button id="after-btn">After</button>
@@ -133,7 +137,7 @@ try {
     const host = document.getElementById('host');
     const term = window.__testTerm;
     host.style.width = `${term.renderer.canvas.offsetWidth}px`;
-    host.style.height = '150px';
+    host.style.height = '200px';
     host.style.overflowY = 'scroll';
     host.style.overflowX = 'hidden';
     for (let i = 0; i < 125; i++) {
@@ -155,7 +159,7 @@ try {
 
   const sbX = Math.floor(dims.hostLeft + (dims.clientW + dims.offsetW) / 2);
 
-  await page.mouse.click(sbX, Math.floor(dims.hostTop + 130), { delay: 60 });
+  await page.mouse.click(sbX, Math.round(dims.hostTop + 165), { delay: 60 });
   await page.waitForFunction(() => document.getElementById('host').scrollTop > 0, null, {
     timeout: 2000,
   });
@@ -176,9 +180,10 @@ try {
     document.getElementById('host').scrollTop = 0;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
-  await page.mouse.move(sbX, Math.floor(dims.hostTop + 20));
+  await page.mouse.move(sbX, Math.round(dims.hostTop + 45));
   await page.mouse.down();
-  await page.mouse.move(sbX, Math.floor(dims.hostTop + 105), { steps: 8 });
+  await page.mouse.move(sbX, Math.round(dims.hostTop + 150), { steps: 12 });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
   await page.mouse.up();
   await page.waitForFunction(() => document.getElementById('host').scrollTop > 80, null, {
     timeout: 2000,
